@@ -17,6 +17,7 @@ import {
   updateProfile,
 } from '../services/respiratoryStore.js'
 import { simulationProvider } from '../services/simulationProvider.js'
+import { createPersistentNotification } from '../services/notificationStore.js'
 import {
   emitAlertUpdated,
   emitNewAlert,
@@ -390,6 +391,19 @@ router.post('/alerts/:alertId/acknowledge', requireRole('staff', 'admin'), async
     const monitoringStatus = await refreshPatientMonitoringStatus(existing.patientId)
     emitAlertUpdated({ alert: updated, monitoringStatus })
 
+    await createPersistentNotification({
+      eventId: `resp-ack-${updated.id}-${existing.priority}`,
+      eventType: 'respiratory_acknowledged',
+      title: `Alert Acknowledged — ${updated.patientCode}`,
+      description: `${acknowledgedBy} acknowledged ${existing.priority === 'high_priority' ? 'critical' : 'warning'} respiratory episode for ${updated.patientName}.`,
+      priority: 'info',
+      relatedPatientId: updated.patientId,
+      relatedModule: 'respiratory',
+      relatedAlertId: updated.id,
+      targetRoles: ['patient'],
+      isSimulated: true,
+    })
+
     res.json({ ok: true, alert: updated, monitoringStatus })
   } catch (err) {
     next(err)
@@ -429,6 +443,19 @@ router.post('/alerts/:alertId/notes', requireRole('staff', 'admin'), async (req,
     const monitoringStatus = await refreshPatientMonitoringStatus(existing.patientId)
     emitAlertUpdated({ alert: updated, monitoringStatus })
 
+    await createPersistentNotification({
+      eventId: `resp-ack-${updated.id}-${existing.priority}`,
+      eventType: 'respiratory_acknowledged',
+      title: `Alert Acknowledged — ${updated.patientCode}`,
+      description: `${acknowledgedBy} acknowledged ${existing.priority === 'high_priority' ? 'critical' : 'warning'} respiratory episode for ${updated.patientName}.`,
+      priority: 'info',
+      relatedPatientId: updated.patientId,
+      relatedModule: 'respiratory',
+      relatedAlertId: updated.id,
+      targetRoles: ['patient'],
+      isSimulated: true,
+    })
+
     res.json({ ok: true, alert: updated, monitoringStatus })
   } catch (err) {
     next(err)
@@ -445,7 +472,10 @@ router.post('/simulation/start', requireRole('patient', 'staff', 'admin'), async
     const requestedPatientId = req.body?.patientId || 'pat-1'
     const patientId =
       req.auth.role === 'patient' ? resolvePatientIdForAuth(req.auth) : requestedPatientId
-    const scenario = req.body?.scenario || 'normal'
+    if (!patientId) {
+      return res.status(403).json({ error: 'Patient identity unavailable.' })
+    }
+    const scenario = req.body?.scenario || 'auto_episode'
     const result = await simulationProvider.start(patientId, scenario)
     res.json({ ok: true, ...result })
   } catch (err) {
@@ -458,6 +488,9 @@ router.post('/simulation/stop', requireRole('patient', 'staff', 'admin'), async 
     const requestedPatientId = req.body?.patientId || 'pat-1'
     const patientId =
       req.auth.role === 'patient' ? resolvePatientIdForAuth(req.auth) : requestedPatientId
+    if (!patientId) {
+      return res.status(403).json({ error: 'Patient identity unavailable.' })
+    }
     const result = await simulationProvider.stop(patientId)
     res.json({ ok: true, ...result })
   } catch (err) {

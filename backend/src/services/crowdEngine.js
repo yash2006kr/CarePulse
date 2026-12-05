@@ -10,6 +10,7 @@ import {
   updateZone,
 } from './crowdStore.js'
 import { emitCrowdAlertNew, emitCrowdAlertUpdated, emitCrowdOccupancyUpdate } from './socketService.js'
+import { createPersistentNotification } from './notificationStore.js'
 
 const SNAPSHOT_INTERVAL_MS = 5000
 const ALERT_COOLDOWN_MS = 60_000
@@ -109,6 +110,21 @@ export async function processZoneOccupancyUpdate({
           },
         })
         emitCrowdAlertUpdated({ alert: escalated })
+        await createPersistentNotification({
+          eventId: `crowd-high-${escalated.id}`,
+          eventType: 'crowd_high',
+          title: `High Crowd Congestion — ${zone.zoneName}`,
+          description: reason,
+          priority: 'critical',
+          relatedModule: 'crowd',
+          relatedAlertId: escalated.id,
+          targetRoles: ['staff', 'admin'],
+          linkToByRole: {
+            staff: '/staff/crowd-management',
+            admin: '/admin/crowd-management',
+          },
+          isSimulated: Boolean(simulated),
+        })
       } else {
         await updateCrowdAlert(activeAlert.id, {
           $set: { peopleCount, occupancyRatio, crowdStatus },
@@ -137,6 +153,21 @@ export async function processZoneOccupancyUpdate({
         })
         lastAlertAt.set(`${zoneId}:${desiredPriority}`, Date.now())
         emitCrowdAlertNew({ alert: created })
+        await createPersistentNotification({
+          eventId: `crowd-${desiredPriority}-${created.id}`,
+          eventType: desiredPriority === 'high' ? 'crowd_high' : 'crowd_warning',
+          title: `${desiredPriority === 'high' ? 'High Crowd Congestion' : 'Approaching Capacity'} — ${zone.zoneName}`,
+          description: reason,
+          priority: desiredPriority === 'high' ? 'critical' : 'warning',
+          relatedModule: 'crowd',
+          relatedAlertId: created.id,
+          targetRoles: ['staff', 'admin'],
+          linkToByRole: {
+            staff: '/staff/crowd-management',
+            admin: '/admin/crowd-management',
+          },
+          isSimulated: Boolean(simulated),
+        })
       }
     }
   } else if (activeAlert && occupancyRatio <= resolutionLimit) {

@@ -2,9 +2,15 @@ import React, { Component, Suspense, useEffect, useMemo, useRef, useState } from
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Edges, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
+import { makeMats, type Mats } from '@/sim3d/materials'
 import type { CalculatedPath, HospitalFloor, HospitalRoom3D } from '@/types'
 import { AnimatedRoute3D } from './AnimatedRoute3D'
 import { Hospital2DFallback } from './Hospital2DFallback'
+import {
+  FloorArchitecture,
+  HospitalCampus,
+  RoomClinicalInterior,
+} from './hospitalElements3d'
 
 function BillboardLabel3D({
   text,
@@ -148,28 +154,28 @@ function CameraRig({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const controlsRef = useRef<any>(null)
   const { camera } = useThree()
-  const desiredTarget = useRef(new THREE.Vector3(0, 5, 0))
-  const desiredPos = useRef(new THREE.Vector3(34, 28, 42))
+  const desiredTarget = useRef(new THREE.Vector3(0, 5.5, 0))
+  const desiredPos = useRef(new THREE.Vector3(38, 30, 48))
   const transitioning = useRef(false)
 
   useEffect(() => {
     if (highlightedRoom) {
       const { x, y, z } = highlightedRoom.coordinates3D
       desiredTarget.current.set(x, y + 1.2, z)
-      desiredPos.current.set(x + 18, y + 18, z + 24)
+      desiredPos.current.set(x + 17, y + 17, z + 22)
       transitioning.current = true
       return
     }
     if (selectedFloorId === 'all') {
       desiredTarget.current.set(0, 5.5, 0)
-      desiredPos.current.set(36, 30, 44)
+      desiredPos.current.set(38, 30, 48)
       transitioning.current = true
       return
     }
     const fl = floors.find((f) => f.floorId === selectedFloorId)
     if (fl) {
-      desiredTarget.current.set(0, fl.elevationY + 0.5, 0)
-      desiredPos.current.set(24, fl.elevationY + 26, 34)
+      desiredTarget.current.set(0, fl.elevationY + 0.6, 0)
+      desiredPos.current.set(22, fl.elevationY + 25, 34)
       transitioning.current = true
     }
   }, [selectedFloorId, floors, highlightedRoom, cameraResetTick])
@@ -180,7 +186,7 @@ function CameraRig({
     const factor = zoomDeltaTick.dir === 'in' ? 0.82 : 1.22
     dir.multiplyScalar(factor)
     const len = dir.length()
-    if (len >= 12 && len <= 95) {
+    if (len >= 9 && len <= 105) {
       camera.position.copy(controlsRef.current.target).add(dir)
     }
   }, [zoomDeltaTick, camera])
@@ -206,8 +212,8 @@ function CameraRig({
       enableDamping
       dampingFactor={0.08}
       maxPolarAngle={Math.PI / 2 - 0.05}
-      minDistance={12}
-      maxDistance={95}
+      minDistance={9}
+      maxDistance={105}
       onStart={() => {
         transitioning.current = false
       }}
@@ -221,6 +227,7 @@ function RoomMesh({
   selected,
   highlighted,
   deptMatched,
+  M,
   onSelect,
   onHoverChange,
 }: {
@@ -229,12 +236,13 @@ function RoomMesh({
   selected: boolean
   highlighted: boolean
   deptMatched: boolean
+  M: Mats
   onSelect: (room: HospitalRoom3D) => void
   onHoverChange: (room: HospitalRoom3D | null) => void
 }) {
   const [hovered, setHovered] = useState(false)
   const { x, y, z, w, d } = room.coordinates3D
-  const wallH = room.roomType === 'elevator' ? 3.8 : 1.15
+  const wallH = room.roomType === 'elevator' ? 3.8 : 1.55
   const baseColor = ROOM_PALETTE[room.roomType] || '#e2e8f0'
   const activeColor = highlighted
     ? '#14b8a6'
@@ -246,7 +254,15 @@ function RoomMesh({
           ? '#a5f3fc'
           : baseColor
 
-  const opacity = faded ? 0.18 : room.roomType === 'elevator' ? 0.65 : 0.94
+  const wallT = 0.14
+  const floorMatMap =
+    room.roomType === 'ward' || room.roomType === 'consultation'
+      ? M.woodFloor.map
+      : room.roomType === 'icu' || room.roomType === 'operation_theatre'
+        ? M.epoxy.map
+        : room.roomType === 'reception' || room.roomType === 'waiting'
+          ? M.marble.map
+          : M.tile.map
 
   return (
     <group
@@ -267,43 +283,88 @@ function RoomMesh({
         document.body.style.cursor = 'auto'
       }}
     >
-      {/* Room floor pad */}
-      <mesh position={[0, 0.16, 0]} receiveShadow>
-        <boxGeometry args={[w - 0.12, 0.08, d - 0.12]} />
-        <meshStandardMaterial color={activeColor} transparent={faded} opacity={opacity} roughness={0.6} />
-      </mesh>
-
-      {/* Architectural low cutaway walls for visibility */}
-      <mesh position={[0, wallH / 2 + 0.15, 0]} castShadow={!faded} receiveShadow>
-        <boxGeometry args={[w, wallH, d]} />
+      {/* Textured room floor finish */}
+      <mesh position={[0, 0.15, 0]} receiveShadow>
+        <boxGeometry args={[w - 0.12, 0.06, d - 0.12]} />
         <meshStandardMaterial
-          color={highlighted ? '#0d9488' : '#f8fafc'}
-          transparent
-          opacity={faded ? 0.1 : highlighted ? 0.35 : room.roomType === 'elevator' ? 0.45 : 0.72}
+          map={faded ? null : floorMatMap}
+          color={activeColor}
+          transparent={faded}
+          opacity={faded ? 0.18 : 0.96}
           roughness={0.5}
         />
-        <Edges color={highlighted ? '#0f766e' : selected ? '#0284c7' : '#64748b'} />
       </mesh>
 
-      {/* Lightweight interior medical furniture cues */}
-      {!faded && (room.roomType === 'ward' || room.roomType === 'icu') && (
-        <group position={[0, 0.35, 0]}>
-          <mesh position={[-1.4, 0.15, 0]}>
-            <boxGeometry args={[1.9, 0.3, 1.0]} />
-            <meshStandardMaterial color="#ffffff" />
+      {/* Architectural partitioned cutaway perimeter walls + glass window fronts */}
+      {room.roomType === 'elevator' ? (
+        <mesh position={[0, wallH / 2 + 0.15, 0]} castShadow={!faded} receiveShadow>
+          <boxGeometry args={[w, wallH, d]} />
+          <meshStandardMaterial
+            map={faded ? null : M.concrete.map}
+            color={highlighted ? '#0d9488' : '#cbd5e1'}
+            transparent={faded}
+            opacity={faded ? 0.18 : 0.9}
+            roughness={0.6}
+          />
+          <Edges color={highlighted ? '#0f766e' : '#475569'} />
+        </mesh>
+      ) : (
+        <group>
+          {/* Back wall (plaster) */}
+          <mesh position={[0, wallH / 2 + 0.15, -d / 2 + wallT / 2]} castShadow={!faded} receiveShadow>
+            <boxGeometry args={[w, wallH, wallT]} />
+            <meshStandardMaterial
+              color={highlighted ? '#0d9488' : selected ? '#0284c7' : '#efebe4'}
+              transparent={faded}
+              opacity={faded ? 0.14 : 0.95}
+              roughness={0.8}
+            />
           </mesh>
-          <mesh position={[1.4, 0.15, 0]}>
-            <boxGeometry args={[1.9, 0.3, 1.0]} />
-            <meshStandardMaterial color="#ffffff" />
+          {/* Left & Right wing partitions */}
+          <mesh position={[-w / 2 + wallT / 2, wallH / 2 + 0.15, 0]} castShadow={!faded} receiveShadow>
+            <boxGeometry args={[wallT, wallH, d]} />
+            <meshStandardMaterial
+              color={highlighted ? '#0d9488' : selected ? '#0284c7' : '#e9e2d6'}
+              transparent={faded}
+              opacity={faded ? 0.14 : 0.95}
+              roughness={0.8}
+            />
+          </mesh>
+          <mesh position={[w / 2 - wallT / 2, wallH / 2 + 0.15, 0]} castShadow={!faded} receiveShadow>
+            <boxGeometry args={[wallT, wallH, d]} />
+            <meshStandardMaterial
+              color={highlighted ? '#0d9488' : selected ? '#0284c7' : '#e9e2d6'}
+              transparent={faded}
+              opacity={faded ? 0.14 : 0.95}
+              roughness={0.8}
+            />
+          </mesh>
+          {/* Glazed front partition with door opening */}
+          <mesh position={[-w * 0.28, wallH / 2 + 0.15, d / 2 - wallT / 2]}>
+            <boxGeometry args={[w * 0.38, wallH * 0.85, wallT * 0.6]} />
+            <meshStandardMaterial
+              color={highlighted ? '#14b8a6' : '#7fa7bd'}
+              transparent
+              opacity={faded ? 0.08 : 0.42}
+              roughness={0.1}
+              metalness={0.25}
+            />
+          </mesh>
+          <mesh position={[w * 0.28, wallH / 2 + 0.15, d / 2 - wallT / 2]}>
+            <boxGeometry args={[w * 0.38, wallH * 0.85, wallT * 0.6]} />
+            <meshStandardMaterial
+              color={highlighted ? '#14b8a6' : '#7fa7bd'}
+              transparent
+              opacity={faded ? 0.08 : 0.42}
+              roughness={0.1}
+              metalness={0.25}
+            />
           </mesh>
         </group>
       )}
-      {!faded && (room.roomType === 'consultation' || room.roomType === 'reception') && (
-        <mesh position={[0, 0.45, 0]}>
-          <boxGeometry args={[1.8, 0.45, 0.9]} />
-          <meshStandardMaterial color="#cbd5e1" />
-        </mesh>
-      )}
+
+      {/* Detailed clinical props inside visible rooms */}
+      {!faded && <RoomClinicalInterior room={room} M={M} />}
 
       {/* Room label when hovered, selected, highlighted, or department matched */}
       {!faded && (hovered || selected || highlighted || deptMatched) && (
@@ -318,53 +379,96 @@ function RoomMesh({
   )
 }
 
-function FloorSlab({ floor, faded }: { floor: HospitalFloor; faded: boolean }) {
-  const { width, depth } = floor.footprint
-  const y = floor.elevationY
-  const opacity = faded ? 0.16 : 0.96
+function HospitalSceneContent(props: {
+  floors: HospitalFloor[]
+  rooms: HospitalRoom3D[]
+  selectedFloorId: string
+  isolateFloor: boolean
+  selectedRoomId: string | null
+  highlightedRoomId: string | null
+  selectedDepartmentId: string | null
+  normalRoute: CalculatedPath | null
+  alternativeRoute: CalculatedPath | null
+  showAlternativeRoute: boolean
+  cameraResetTick: number
+  zoomDeltaTick: { tick: number; dir: 'in' | 'out' }
+  highlightedRoom: HospitalRoom3D | null
+  onSelectRoom: (room: HospitalRoom3D) => void
+  onHoverChange: (room: HospitalRoom3D | null) => void
+}) {
+  const M = useMemo(() => makeMats(), [])
 
   return (
-    <group position={[0, y, 0]}>
-      {/* Main architectural floor slab */}
-      <mesh position={[0, 0, 0]} receiveShadow>
-        <boxGeometry args={[width, 0.22, depth]} />
-        <meshStandardMaterial color="#f1f5f9" transparent={faded} opacity={opacity} roughness={0.85} />
-        <Edges color="#cbd5e1" />
-      </mesh>
+    <>
+      <color attach="background" args={['#dbeafe']} />
+      <fog attach="fog" args={['#e2e8f0', 95, 190]} />
+      <hemisphereLight args={['#f0f9ff', '#94a3b8', 0.72]} />
+      <directionalLight
+        position={[38, 56, 36]}
+        intensity={1.1}
+        castShadow
+        shadow-mapSize-width={2048}
+        shadow-mapSize-height={2048}
+        shadow-camera-left={-55}
+        shadow-camera-right={55}
+        shadow-camera-top={45}
+        shadow-camera-bottom={-45}
+      />
+      <directionalLight position={[-30, 26, -24]} intensity={0.35} />
 
-      {/* Main East-West central corridor strip */}
-      <mesh position={[0, 0.13, 0]} receiveShadow>
-        <boxGeometry args={[width - 3, 0.04, 4.4]} />
-        <meshStandardMaterial color="#e2e8f0" transparent={faded} opacity={opacity} />
-      </mesh>
+      <HospitalCampus M={M} />
 
-      {/* North-South cross corridor strips */}
-      {[-16, 0, 16].map((cx) => (
-        <mesh key={cx} position={[cx, 0.13, 0]} receiveShadow>
-          <boxGeometry args={[3.4, 0.04, depth - 3]} />
-          <meshStandardMaterial color="#e2e8f0" transparent={faded} opacity={opacity} />
-        </mesh>
-      ))}
+      {props.floors.map((floor) => {
+        const isSelected =
+          props.selectedFloorId === 'all' || props.selectedFloorId === floor.floorId
+        if (!isSelected && props.isolateFloor) return null
+        const faded = !isSelected
+        const floorRooms = props.rooms.filter((r) => r.floorId === floor.floorId)
 
-      {/* Subtle glass perimeter facade band */}
-      {!faded && (
-        <mesh position={[0, 0.85, 0]}>
-          <boxGeometry args={[width + 0.1, 1.5, depth + 0.1]} />
-          <meshStandardMaterial color="#cbd5e1" transparent opacity={0.1} depthWrite={false} />
-          <Edges color="#94a3b8" />
-        </mesh>
-      )}
+        return (
+          <group key={floor.floorId}>
+            <FloorArchitecture floor={floor} faded={faded} M={M} />
+            {floorRooms.map((room) => (
+              <RoomMesh
+                key={room.roomId}
+                room={room}
+                faded={faded}
+                selected={props.selectedRoomId === room.roomId}
+                highlighted={props.highlightedRoomId === room.roomId}
+                deptMatched={
+                  Boolean(props.selectedDepartmentId) &&
+                  room.departmentId === props.selectedDepartmentId
+                }
+                M={M}
+                onSelect={props.onSelectRoom}
+                onHoverChange={props.onHoverChange}
+              />
+            ))}
+          </group>
+        )
+      })}
 
-      {/* Floor badge */}
-      {!faded && (
-        <BillboardLabel3D
-          text={floor.floorName.toUpperCase()}
-          position={[-width / 2 + 5.5, 1.5, depth / 2 - 1.5]}
-          accent="#334155"
-          scale={[4.8, 1.05, 1]}
+      {props.normalRoute && (
+        <AnimatedRoute3D
+          route={props.normalRoute}
+          color="#0284c7"
+          dashed={Boolean(props.showAlternativeRoute && props.alternativeRoute)}
+          animatePulse={!props.showAlternativeRoute || !props.alternativeRoute}
         />
       )}
-    </group>
+
+      {props.showAlternativeRoute && props.alternativeRoute && (
+        <AnimatedRoute3D route={props.alternativeRoute} color="#0d9488" animatePulse />
+      )}
+
+      <CameraRig
+        selectedFloorId={props.selectedFloorId}
+        floors={props.floors}
+        highlightedRoom={props.highlightedRoom}
+        cameraResetTick={props.cameraResetTick}
+        zoomDeltaTick={props.zoomDeltaTick}
+      />
+    </>
   )
 }
 
@@ -417,11 +521,11 @@ export function Hospital3DCanvas(props: Hospital3DCanvasProps) {
 
   return (
     <WebGLErrorBoundary fallback={fallbackView}>
-      <div className="relative h-full w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+      <div className="relative h-full w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-sky-50">
         <Suspense
           fallback={
             <div className="flex h-full items-center justify-center text-sm font-medium text-slate-600">
-              Initializing 3D Hospital Digital Twin...
+              Initializing Advanced 3D Hospital Digital Twin...
             </div>
           }
         >
@@ -429,73 +533,29 @@ export function Hospital3DCanvas(props: Hospital3DCanvasProps) {
             style={{ width: '100%', height: '100%' }}
             shadows
             dpr={[1, 1.75]}
-            camera={{ position: [36, 30, 44], fov: 42, near: 0.5, far: 300 }}
+            gl={{
+              antialias: true,
+              toneMapping: THREE.ACESFilmicToneMapping,
+              toneMappingExposure: 0.96,
+            }}
+            camera={{ position: [38, 30, 48], fov: 42, near: 0.5, far: 300 }}
           >
-            <color attach="background" args={['#f1f5f9']} />
-            <ambientLight intensity={0.78} />
-            <directionalLight
-              position={[28, 45, 25]}
-              intensity={0.95}
-              castShadow
-              shadow-mapSize-width={1024}
-              shadow-mapSize-height={1024}
-            />
-            <directionalLight position={[-25, 20, -20]} intensity={0.35} />
-
-            {/* Ground lawn/campus base */}
-            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.15, 0]} receiveShadow>
-              <planeGeometry args={[120, 90]} />
-              <meshStandardMaterial color="#e2e8f0" />
-            </mesh>
-
-            {props.floors.map((floor) => {
-              const isSelected =
-                props.selectedFloorId === 'all' || props.selectedFloorId === floor.floorId
-              if (!isSelected && props.isolateFloor) return null
-              const faded = !isSelected
-              const floorRooms = props.rooms.filter((r) => r.floorId === floor.floorId)
-
-              return (
-                <group key={floor.floorId}>
-                  <FloorSlab floor={floor} faded={faded} />
-                  {floorRooms.map((room) => (
-                    <RoomMesh
-                      key={room.roomId}
-                      room={room}
-                      faded={faded}
-                      selected={props.selectedRoomId === room.roomId}
-                      highlighted={props.highlightedRoomId === room.roomId}
-                      deptMatched={
-                        Boolean(props.selectedDepartmentId) &&
-                        room.departmentId === props.selectedDepartmentId
-                      }
-                      onSelect={props.onSelectRoom}
-                      onHoverChange={setHoveredRoom}
-                    />
-                  ))}
-                </group>
-              )
-            })}
-
-            {props.normalRoute && (
-              <AnimatedRoute3D
-                route={props.normalRoute}
-                color="#0284c7"
-                dashed={Boolean(props.showAlternativeRoute && props.alternativeRoute)}
-                animatePulse={!props.showAlternativeRoute || !props.alternativeRoute}
-              />
-            )}
-
-            {props.showAlternativeRoute && props.alternativeRoute && (
-              <AnimatedRoute3D route={props.alternativeRoute} color="#0d9488" animatePulse />
-            )}
-
-            <CameraRig
-              selectedFloorId={props.selectedFloorId}
+            <HospitalSceneContent
               floors={props.floors}
-              highlightedRoom={highlightedRoom}
+              rooms={props.rooms}
+              selectedFloorId={props.selectedFloorId}
+              isolateFloor={props.isolateFloor}
+              selectedRoomId={props.selectedRoomId}
+              highlightedRoomId={props.highlightedRoomId}
+              selectedDepartmentId={props.selectedDepartmentId}
+              normalRoute={props.normalRoute}
+              alternativeRoute={props.alternativeRoute}
+              showAlternativeRoute={props.showAlternativeRoute}
               cameraResetTick={props.cameraResetTick}
               zoomDeltaTick={props.zoomDeltaTick}
+              highlightedRoom={highlightedRoom}
+              onSelectRoom={props.onSelectRoom}
+              onHoverChange={setHoveredRoom}
             />
           </Canvas>
         </Suspense>

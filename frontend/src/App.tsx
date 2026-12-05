@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { InitialPreloader } from '@/components/common/InitialPreloader'
 import { AuthProvider, useAuth } from '@/context/AuthContext'
 import { NotificationProvider } from '@/context/NotificationContext'
 import { SocketProvider } from '@/context/SocketContext'
@@ -7,6 +8,7 @@ import { DashboardLayout } from '@/layouts/DashboardLayout'
 import { ProtectedRoute } from '@/components/dashboard/ProtectedRoute'
 import { LandingPage } from '@/pages/landing/LandingPage'
 import { LoginPage } from '@/pages/auth/LoginPage'
+import { PatientRegisterPage } from '@/pages/auth/PatientRegisterPage'
 import { PatientDashboard } from '@/pages/patient/PatientDashboard'
 import { PatientRespiratoryPage } from '@/pages/patient/PatientRespiratoryPage'
 import { PatientAppointmentsPage } from '@/pages/patient/PatientAppointmentsPage'
@@ -15,12 +17,13 @@ import { StaffDashboard } from '@/pages/staff/StaffDashboard'
 import { StaffRespiratoryPage } from '@/pages/staff/StaffRespiratoryPage'
 import { StaffCrowdPage } from '@/pages/staff/StaffCrowdPage'
 import { StaffAppointmentsPage } from '@/pages/staff/StaffAppointmentsPage'
+import { StaffEmergencyAlertsPage } from '@/pages/staff/StaffEmergencyAlertsPage'
 import { PatientMonitoringDetailPage } from '@/pages/staff/PatientMonitoringDetailPage'
 import { AdminDashboard } from '@/pages/admin/AdminDashboard'
-import { AdminRespiratoryPage } from '@/pages/admin/AdminRespiratoryPage'
 import { AdminCrowdPage } from '@/pages/admin/AdminCrowdPage'
 import { AdminAppointmentsPage } from '@/pages/admin/AdminAppointmentsPage'
 import { AdminHospitalLayoutPage } from '@/pages/admin/AdminHospitalLayoutPage'
+import { AdminEmergencySimulatorPage } from '@/pages/admin/AdminEmergencySimulatorPage'
 import { AdminSettingsPage } from '@/pages/admin/AdminSettingsPage'
 import { Hospital3DMapPage } from '@/pages/hospital/Hospital3DMapPage'
 import { VisitorNavigationPage } from '@/pages/hospital/VisitorNavigationPage'
@@ -37,10 +40,11 @@ function HospitalMapShell() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <NotificationProvider>
-        <SocketProvider>
-          <BrowserRouter>
+    <InitialPreloader>
+      <AuthProvider>
+        <NotificationProvider>
+          <SocketProvider>
+            <BrowserRouter>
             <Routes>
               {/* Public Landing */}
               <Route element={<PublicLayout />}>
@@ -64,6 +68,7 @@ export default function App() {
 
               {/* Auth */}
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/register/patient" element={<PatientRegisterPage />} />
 
               {/* Patient / Visitor Portal */}
               <Route element={<ProtectedRoute allowedRoles={['patient']} />}>
@@ -72,6 +77,7 @@ export default function App() {
                   <Route path="/patient/dashboard" element={<PatientDashboard />} />
                   <Route path="/patient/appointments" element={<PatientAppointmentsPage />} />
                   <Route path="/patient/respiratory-monitoring" element={<PatientRespiratoryPage />} />
+                  <Route path="/patient/emergency-guidance" element={<Navigate to="/patient/dashboard" replace />} />
                   <Route path="/patient/settings" element={<PatientSettingsPage />} />
                   <Route path="/patient/modules/:moduleSlug" element={<UpcomingModulePage />} />
                 </Route>
@@ -89,6 +95,7 @@ export default function App() {
                     element={<PatientMonitoringDetailPage />}
                   />
                   <Route path="/staff/crowd-monitoring" element={<StaffCrowdPage />} />
+                  <Route path="/staff/emergency-alerts" element={<StaffEmergencyAlertsPage />} />
                   <Route path="/staff/modules/:moduleSlug" element={<UpcomingModulePage />} />
                 </Route>
               </Route>
@@ -98,9 +105,11 @@ export default function App() {
                 <Route element={<DashboardLayout />}>
                   <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
                   <Route path="/admin/dashboard" element={<AdminDashboard />} />
+                  <Route path="/admin/emergency-management" element={<Navigate to="/admin/emergency-simulation" replace />} />
+                  <Route path="/admin/emergency-simulation" element={<AdminEmergencySimulatorPage mode="simulation" />} />
                   <Route path="/admin/appointments" element={<AdminAppointmentsPage />} />
                   <Route path="/admin/hospital-layout" element={<AdminHospitalLayoutPage />} />
-                  <Route path="/admin/respiratory-monitoring" element={<AdminRespiratoryPage />} />
+                  <Route path="/admin/respiratory-monitoring" element={<Navigate to="/admin/dashboard" replace />} />
                   <Route path="/admin/crowd-management" element={<AdminCrowdPage />} />
                   <Route path="/admin/settings" element={<AdminSettingsPage />} />
                   <Route path="/admin/modules/:moduleSlug" element={<UpcomingModulePage />} />
@@ -113,5 +122,6 @@ export default function App() {
         </SocketProvider>
       </NotificationProvider>
     </AuthProvider>
+    </InitialPreloader>
   )
 }

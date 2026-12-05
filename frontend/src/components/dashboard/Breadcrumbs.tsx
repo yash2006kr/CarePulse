@@ -17,6 +17,10 @@ const LABEL_MAP: Record<string, string> = {
   '3d-map': '3D Hospital Map',
   '3d-appointments': '3D Appointment Booking',
   'emergency-evacuation': 'Emergency Evacuation',
+  'emergency-management': 'Emergency Command Centre',
+  'emergency-simulation': '3D Fire Evacuation Simulator',
+  'emergency-alerts': 'Emergency Alerts',
+  'emergency-guidance': 'Emergency Exits Guide',
 }
 
 export function Breadcrumbs() {

@@ -13,7 +13,7 @@ const departmentSchema = new mongoose.Schema(
     status: { type: String, enum: ['normal', 'busy', 'critical'], default: 'normal' },
     isDemo: { type: Boolean, default: true },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'departments' },
 )
 
 export const DepartmentModel = mongoose.models.Department || mongoose.model('Department', departmentSchema)

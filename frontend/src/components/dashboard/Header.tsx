@@ -5,7 +5,7 @@ import { ProfileMenu } from './ProfileMenu'
 
 export function Header({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }) {
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur-sm sm:gap-4 sm:px-6">
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-white/70 bg-white/55 px-3 backdrop-blur-xl shadow-[0_4px_20px_rgba(15,23,42,0.03)] sm:gap-4 sm:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
         <button
           type="button"

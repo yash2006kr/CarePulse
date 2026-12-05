@@ -126,7 +126,11 @@ export function addAlertResponseNote(
   )
 }
 
-export function startSimulation(token: string, patientId: string, scenario: 'normal' | 'concerning_trend') {
+export function startSimulation(
+  token: string,
+  patientId: string,
+  scenario: 'auto_episode' | 'normal' | 'concerning_trend' = 'auto_episode',
+) {
   return apiRequest<{ ok: boolean; patientId: string; running: boolean; scenario: string }>(
     '/respiratory/simulation/start',
     {

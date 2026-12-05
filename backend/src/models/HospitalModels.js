@@ -210,7 +210,7 @@ const visitorShareSchema = new mongoose.Schema(
       allowCheckpoints: { type: Boolean, default: true },
     },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'visitorshares' },
 )
 
 export const VisitorShareModel =
@@ -226,7 +226,7 @@ const visitorCheckpointSchema = new mongoose.Schema(
     recordedAt: { type: Date, default: Date.now },
     sharingStatus: { type: String, enum: ['active', 'paused'], default: 'active' },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'visitorcheckpoints' },
 )
 
 export const VisitorCheckpointModel =

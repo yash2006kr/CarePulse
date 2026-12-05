@@ -21,7 +21,7 @@ const appointmentSchema = new mongoose.Schema(
     },
     isDemo: { type: Boolean, default: true },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'appointments' },
 )
 
 export const AppointmentModel = mongoose.models.Appointment || mongoose.model('Appointment', appointmentSchema)

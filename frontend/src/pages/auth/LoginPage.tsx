@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
   Building2,
@@ -61,14 +61,21 @@ const ROLE_OPTIONS: {
 export function LoginPage() {
   const { isAuthenticated, user, login, loginDemo } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const navState = location.state as
+    | { registeredEmail?: string; patientCode?: string; registrationSuccess?: string }
+    | null
 
   const [role, setRole] = useState<UserRole>('patient')
-  const [identifier, setIdentifier] = useState(DEMO_ACCOUNTS.patient.identifier)
+  const [identifier, setIdentifier] = useState(
+    navState?.registeredEmail || DEMO_ACCOUNTS.patient.identifier,
+  )
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [successBanner] = useState<string | null>(navState?.registrationSuccess || null)
 
   const [forgotOpen, setForgotOpen] = useState(false)
   const [resetId, setResetId] = useState('')
@@ -188,6 +195,12 @@ export function LoginPage() {
               </div>
             </div>
 
+            {successBanner && (
+              <Alert variant="success">
+                <p className="text-xs font-medium">{successBanner}</p>
+              </Alert>
+            )}
+
             {error && (
               <Alert variant="destructive">
                 <p className="text-xs font-medium">{error}</p>
@@ -263,6 +276,16 @@ export function LoginPage() {
                 <KeyRound className="h-4 w-4" />
                 {submitting ? 'Signing in...' : `Sign in as ${ROLE_OPTIONS.find((r) => r.id === role)?.short}`}
               </Button>
+
+              <p className="pt-1 text-center text-xs text-slate-600">
+                New patient?{' '}
+                <Link
+                  to="/register/patient"
+                  className="font-semibold text-teal-700 hover:text-teal-800 hover:underline"
+                >
+                  Create an account
+                </Link>
+              </p>
             </form>
           </CardContent>
         </Card>

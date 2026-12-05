@@ -16,7 +16,7 @@ const roomSchema = new mongoose.Schema(
     status: { type: String, enum: ['available', 'occupied', 'maintenance', 'reserved'], default: 'available' },
     isDemo: { type: Boolean, default: true },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'rooms' },
 )
 
 export const RoomModel = mongoose.models.Room || mongoose.model('Room', roomSchema)

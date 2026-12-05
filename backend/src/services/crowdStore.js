@@ -25,7 +25,7 @@ const DEFAULT_ROI = [
   { x: 0.08, y: 0.92 },
 ]
 
-function buildInitialCameras() {
+export function buildInitialCameras() {
   const now = new Date()
   return [
     {
@@ -103,7 +103,7 @@ function buildInitialCameras() {
   ]
 }
 
-function buildInitialZones() {
+export function buildInitialZones() {
   const now = new Date()
   return [
     {
@@ -289,7 +289,7 @@ function buildInitialZones() {
   ]
 }
 
-function buildInitialSnapshots(zones) {
+export function buildInitialSnapshots(zones) {
   const now = Date.now()
   const out = []
   for (const z of zones) {
@@ -315,49 +315,8 @@ function buildInitialSnapshots(zones) {
 }
 
 function buildInitialAlerts() {
-  const now = Date.now()
-  return [
-    {
-      zoneId: 'zone-pharmacy',
-      zoneName: 'Pharmacy Queue',
-      department: 'Pharmacy & Dispensary',
-      floor: 'Ground Floor',
-      cameraId: 'CAM-GRD-PHM',
-      alertType: 'congestion',
-      priority: 'high',
-      peopleCount: 18,
-      capacity: 20,
-      occupancyRatio: 0.9,
-      crowdStatus: 'high',
-      triggeringReason: 'Simulated occupancy reached 90% (18/20), exceeding configured 85% high threshold.',
-      status: 'active',
-      acknowledgedAt: null,
-      acknowledgedBy: null,
-      responseNotes: [],
-      createdAt: new Date(now - 6 * 60_000),
-      updatedAt: new Date(now - 6 * 60_000),
-    },
-    {
-      zoneId: 'zone-lab-waiting',
-      zoneName: 'Laboratory Waiting Area',
-      department: 'Pulmonology & Diagnostics',
-      floor: 'First Floor',
-      cameraId: 'CAM-1F-LAB',
-      alertType: 'approaching_capacity',
-      priority: 'medium',
-      peopleCount: 14,
-      capacity: 20,
-      occupancyRatio: 0.7,
-      crowdStatus: 'medium',
-      triggeringReason: 'Simulated occupancy reached 70% (14/20), crossing configured 60% warning threshold.',
-      status: 'active',
-      acknowledgedAt: null,
-      acknowledgedBy: null,
-      responseNotes: [],
-      createdAt: new Date(now - 11 * 60_000),
-      updatedAt: new Date(now - 11 * 60_000),
-    },
-  ]
+  // No permanent active critical crowd alerts are seeded by default.
+  return []
 }
 
 export async function seedCrowdData() {

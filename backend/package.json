@@ -5,9 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "seed:demo": "node src/scripts/seedDemo.js"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
+    "bcryptjs": "^3.0.3",
     "carepulse-ecosystem": "file:..",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

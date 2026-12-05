@@ -28,6 +28,7 @@ import {
   upsertDepartment,
 } from '../services/hospitalStore.js'
 import { calculateIndoorRoute } from '../services/navigationEngine.js'
+import { PatientModel } from '../models/Patient.js'
 import { resolvePatientIdForAuth } from '../services/socketService.js'
 
 const router = Router()
@@ -323,7 +324,10 @@ router.get('/appointments/availability', async (req, res, next) => {
 
 router.get('/appointments/my-appointments', requireRole('patient'), async (req, res, next) => {
   try {
-    const patientId = resolvePatientIdForAuth(req.auth) || 'pat-1'
+    const patientId = resolvePatientIdForAuth(req.auth)
+    if (!patientId) {
+      return res.status(403).json({ error: 'Patient identity unavailable.' })
+    }
     const appointments = await listAppointments({ patientId })
     res.json({ appointments })
   } catch (err) {
@@ -375,13 +379,25 @@ router.post('/appointments', requireRole('patient', 'staff', 'admin'), async (re
     const floor = await getFloor(doctor.floorId)
     const patientId =
       req.auth.role === 'patient'
-        ? resolvePatientIdForAuth(req.auth) || 'pat-1'
+        ? resolvePatientIdForAuth(req.auth)
         : req.body.patientId || 'pat-1'
+
+    if (!patientId) {
+      return res.status(403).json({ error: 'Patient identity unavailable.' })
+    }
+
+    let resolvedPatientName = patientName
+    if (req.auth.role === 'patient') {
+      const patDoc = await PatientModel.findOne({
+        $or: [{ patientId }, { userId: req.auth.userId }],
+      }).lean()
+      resolvedPatientName = patDoc?.fullName || (patientId === 'pat-1' ? 'Aarav Sharma' : 'Patient')
+    }
 
     const appointment = await createAppointment({
       appointmentId: `APT-${Date.now().toString().slice(-5)}`,
       patientId,
-      patientName: req.auth.role === 'patient' ? 'Aarav Sharma' : patientName,
+      patientName: resolvedPatientName,
       doctorId: doctor.doctorId,
       doctorName: doctor.name,
       departmentId: doctor.departmentId,
@@ -395,7 +411,7 @@ router.post('/appointments', requireRole('patient', 'staff', 'admin'), async (re
       endTime: addMinutesToTimeLabel(startTime, 30),
       reason: String(reason).trim() || 'Consultation',
       status: 'scheduled',
-      isDemo: true,
+      isDemo: patientId === 'pat-1',
       navNodeId: room?.navNodeId || null,
     })
 
@@ -409,7 +425,7 @@ router.get('/appointments/:appointmentId', requireRole('patient', 'staff', 'admi
   try {
     const appt = await getAppointment(req.params.appointmentId)
     if (!appt) return res.status(404).json({ error: 'Appointment not found.' })
-    if (req.auth.role === 'patient' && appt.patientId !== (resolvePatientIdForAuth(req.auth) || 'pat-1')) {
+    if (req.auth.role === 'patient' && appt.patientId !== resolvePatientIdForAuth(req.auth)) {
       return res.status(403).json({ error: 'Access restricted.' })
     }
     res.json({ appointment: appt })
@@ -430,7 +446,7 @@ router.patch('/appointments/:appointmentId/status', requireRole('patient', 'staf
     }
 
     if (req.auth.role === 'patient') {
-      if (appt.patientId !== (resolvePatientIdForAuth(req.auth) || 'pat-1')) {
+      if (appt.patientId !== resolvePatientIdForAuth(req.auth)) {
         return res.status(403).json({ error: 'Access restricted.' })
       }
       if (status !== 'cancelled') {
@@ -449,7 +465,7 @@ router.delete('/appointments/:appointmentId', requireRole('patient', 'staff', 'a
   try {
     const appt = await getAppointment(req.params.appointmentId)
     if (!appt) return res.status(404).json({ error: 'Appointment not found.' })
-    if (req.auth.role === 'patient' && appt.patientId !== (resolvePatientIdForAuth(req.auth) || 'pat-1')) {
+    if (req.auth.role === 'patient' && appt.patientId !== resolvePatientIdForAuth(req.auth)) {
       return res.status(403).json({ error: 'Access restricted.' })
     }
     const updated = await updateAppointment(req.params.appointmentId, { status: 'cancelled' })
@@ -516,8 +532,22 @@ router.get('/navigation/route', async (req, res) => {
 // =========================================================================
 router.post('/visitor-sharing/create', requireRole('patient'), async (req, res, next) => {
   try {
-    const patientId = resolvePatientIdForAuth(req.auth) || 'pat-1'
-    const { expiresInHours = 6, roomId = 'rm-206', allowCheckpoints = true } = req.body || {}
+    const patientId = resolvePatientIdForAuth(req.auth)
+    if (!patientId) {
+      return res.status(403).json({ error: 'Patient identity unavailable.' })
+    }
+    const patDoc = await PatientModel.findOne({
+      $or: [{ patientId }, { userId: req.auth.userId }],
+    }).lean()
+    const assignedRoomId = patDoc?.roomId || (patientId === 'pat-1' ? 'rm-206' : null)
+    const { expiresInHours = 6, roomId = assignedRoomId, allowCheckpoints = true } = req.body || {}
+
+    if (!roomId) {
+      return res.status(400).json({ error: 'Visitor navigation pass requires an assigned hospital room.' })
+    }
+    if (assignedRoomId && roomId !== assignedRoomId) {
+      return res.status(403).json({ error: 'Patients may only create visitor passes for their assigned room.' })
+    }
 
     const room = await getRoom(roomId)
     if (!room) return res.status(404).json({ error: 'Authorised patient room not found.' })
@@ -560,7 +590,10 @@ router.post('/visitor-sharing/create', requireRole('patient'), async (req, res, 
 
 router.get('/visitor-sharing/my-links', requireRole('patient'), async (req, res, next) => {
   try {
-    const patientId = resolvePatientIdForAuth(req.auth) || 'pat-1'
+    const patientId = resolvePatientIdForAuth(req.auth)
+    if (!patientId) {
+      return res.status(403).json({ error: 'Patient identity unavailable.' })
+    }
     const shares = await listVisitorSharesByPatient(patientId)
     const enriched = await Promise.all(
       shares.map(async (s) => {
@@ -599,6 +632,13 @@ router.post('/visitor-sharing/:token/revoke', requireRole('patient', 'admin'), a
   try {
     const { token } = req.params
     const tokenHash = hashToken(token)
+    const existing = await findVisitorShareByHash(tokenHash)
+    if (!existing) {
+      return res.status(404).json({ error: 'Visitor share link not found.' })
+    }
+    if (req.auth.role === 'patient' && existing.patientId !== resolvePatientIdForAuth(req.auth)) {
+      return res.status(403).json({ error: 'Access restricted.' })
+    }
     const revoked = await revokeVisitorShareByHash(tokenHash)
     if (!revoked) {
       return res.status(404).json({ error: 'Visitor share link not found.' })
@@ -612,7 +652,10 @@ router.post('/visitor-sharing/:token/revoke', requireRole('patient', 'admin'), a
 // Revoke by shareId prefix / tokenHashPrefix when patient revokes from list without raw token
 router.post('/visitor-sharing/revoke-by-id', requireRole('patient'), async (req, res, next) => {
   try {
-    const patientId = resolvePatientIdForAuth(req.auth) || 'pat-1'
+    const patientId = resolvePatientIdForAuth(req.auth)
+    if (!patientId) {
+      return res.status(403).json({ error: 'Patient identity unavailable.' })
+    }
     const { shareId } = req.body || {}
     const shares = await listVisitorSharesByPatient(patientId)
     const target = shares.find((s) => String(s.id || s._id) === shareId)

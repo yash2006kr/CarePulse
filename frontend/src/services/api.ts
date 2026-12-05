@@ -1,4 +1,14 @@
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '/api'
+export const API_BASE =
+  (
+    (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+    (import.meta.env.VITE_API_URL as string | undefined)
+  )
+    ?.trim()
+    .replace(/\/$/, '') || '/api'
+
+export const SOCKET_URL =
+  (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim().replace(/\/$/, '') ||
+  (API_BASE.startsWith('http') ? API_BASE.replace(/\/api$/, '') : '')
 
 export async function apiRequest<T>(
   path: string,

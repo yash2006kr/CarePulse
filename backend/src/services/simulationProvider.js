@@ -1,25 +1,33 @@
-import { ingestSensorReading, submitPatientSymptom } from './monitoringEngine.js'
+import { ingestReadingBatch, submitPatientSymptom } from './monitoringEngine.js'
 import {
   getAllProfiles,
   getProfileByPatientId,
   resetDemoDataToSeed,
   updateProfile,
 } from './respiratoryStore.js'
-import { emitNewAlert, emitReadingUpdate, emitSimulationStatus } from './socketService.js'
+import {
+  emitAlertUpdated,
+  emitNewAlert,
+  emitReadingUpdate,
+  emitSimulationStatus,
+} from './socketService.js'
 
-// Controlled, repeatable scenario sequences for demonstration (never chaotic random noise)
+// Controlled, repeatable 3-stage scenario sequence (Normal -> Attention -> Critical)
 const SCENARIO_SEQUENCES = {
-  normal: [
-    { spo2: 98, hr: 76, rr: 16, pef: 455 },
-    { spo2: 97, hr: 78, rr: 16, pef: 452 },
-    { spo2: 98, hr: 75, rr: 15, pef: 458 },
-    { spo2: 98, hr: 77, rr: 17, pef: 450 },
+  auto_episode: [
+    // Stage 1: Normal Baseline (ticks 0-1)
+    { spo2: 98, hr: 76, rr: 16, pef: 455, stage: 'normal' },
+    { spo2: 96, hr: 82, rr: 18, pef: 440, stage: 'normal' },
+    // Stage 2: Attention / Warning (ticks 2-3)
+    { spo2: 93, hr: 102, rr: 23, pef: 385, stage: 'attention' },
+    { spo2: 92, hr: 112, rr: 25, pef: 355, stage: 'attention' },
+    // Stage 3: Critical Respiratory Distress (ticks 4+, clamped to deduplicate episode)
+    { spo2: 89, hr: 126, rr: 29, pef: 300, stage: 'critical' },
+    { spo2: 88, hr: 129, rr: 30, pef: 290, stage: 'critical' },
   ],
-  concerning_trend: [
-    { spo2: 95, hr: 88, rr: 19, pef: 420 },
-    { spo2: 93, hr: 102, rr: 23, pef: 380 },
-    { spo2: 91, hr: 112, rr: 26, pef: 345 },
-    { spo2: 89, hr: 126, rr: 29, pef: 300 },
+  normal: [
+    { spo2: 98, hr: 76, rr: 16, pef: 455, stage: 'normal' },
+    { spo2: 98, hr: 75, rr: 15, pef: 458, stage: 'normal' },
   ],
 }
 
@@ -44,10 +52,10 @@ class SimulatedSensorProvider {
     const profile = await getProfileByPatientId(patientId)
     if (!profile) return
 
-    const seq = SCENARIO_SEQUENCES[scenario] || SCENARIO_SEQUENCES.normal
-    // For concerning_trend, clamp on the final high-priority step once reached so it remains clear & repeatable
+    const effectiveScenario = scenario === 'concerning_trend' ? 'auto_episode' : scenario
+    const seq = SCENARIO_SEQUENCES[effectiveScenario] || SCENARIO_SEQUENCES.auto_episode
     const idx =
-      scenario === 'concerning_trend'
+      effectiveScenario === 'auto_episode'
         ? Math.min(stepIndex, seq.length - 1)
         : stepIndex % seq.length
     const sample = seq[idx]
@@ -72,36 +80,56 @@ class SimulatedSensorProvider {
       })
     }
 
-    for (const item of readingsToEmit) {
-      const result = await ingestSensorReading({
-        patientId,
-        ...item,
-        simulated: true,
-      })
+    const result = await ingestReadingBatch({
+      patientId,
+      readings: readingsToEmit,
+      simulated: true,
+      resolveImmediatelyOnNormal: effectiveScenario === 'normal',
+    })
+
+    for (const r of result.readings) {
       emitReadingUpdate({
         patientId,
-        reading: result.reading,
+        reading: r,
         monitoringStatus: result.monitoringStatus,
       })
-      if (result.alert && result.alertCreated) {
-        emitNewAlert({
-          alert: result.alert,
-          monitoringStatus: result.monitoringStatus,
-        })
-      }
     }
+
+    if (result.alert && result.alertCreated) {
+      emitNewAlert({
+        alert: result.alert,
+        monitoringStatus: result.monitoringStatus,
+      })
+    } else if (result.alert && result.alertUpdated) {
+      emitAlertUpdated({
+        alert: result.alert,
+        monitoringStatus: result.monitoringStatus,
+      })
+    }
+
+    emitSimulationStatus({
+      patientId,
+      running: true,
+      scenario: effectiveScenario,
+      tickCount: stepIndex + 1,
+      stage: sample.stage,
+    })
   }
 
-  async start(patientId, scenario = 'normal') {
+  async start(patientId, scenario = 'auto_episode') {
     await this.stop(patientId, false)
 
+    const effectiveScenario = scenario === 'concerning_trend' ? 'auto_episode' : scenario
     const profile = await getProfileByPatientId(patientId)
     if (!profile) throw new Error(`Unknown patient: ${patientId}`)
 
-    await updateProfile(patientId, { simulationActive: true, activeScenario: scenario })
+    await updateProfile(patientId, {
+      simulationActive: true,
+      activeScenario: effectiveScenario,
+    })
 
     const entry = {
-      scenario,
+      scenario: effectiveScenario,
       stepIndex: 0,
       timer: null,
     }
@@ -110,18 +138,19 @@ class SimulatedSensorProvider {
     emitSimulationStatus({
       patientId,
       running: true,
-      scenario,
+      scenario: effectiveScenario,
       tickCount: 0,
+      stage: effectiveScenario === 'normal' ? 'normal' : 'normal',
     })
 
     // Fire an immediate first sample so UI updates right away
-    await this.runTick(patientId, scenario, entry.stepIndex++)
+    await this.runTick(patientId, effectiveScenario, entry.stepIndex++)
 
     entry.timer = setInterval(() => {
       void this.runTick(patientId, entry.scenario, entry.stepIndex++)
-    }, 3500)
+    }, 3000)
 
-    return { patientId, running: true, scenario }
+    return { patientId, running: true, scenario: effectiveScenario }
   }
 
   async stop(patientId, emitEvent = true) {
@@ -180,8 +209,15 @@ class SimulatedSensorProvider {
       return { ok: true, scenario: 'patient_sos', alert: result.alert }
     }
 
-    if (scenario === 'normal' || scenario === 'concerning_trend') {
+    if (scenario === 'normal' || scenario === 'concerning_trend' || scenario === 'auto_episode') {
       return this.start(patientId, scenario)
+    }
+
+    if (scenario === 'recovery') {
+      await this.stop(patientId, false)
+      await this.runTick(patientId, 'normal', 0)
+      await this.stop(patientId, true)
+      return { ok: true, scenario: 'recovery', running: false }
     }
 
     throw new Error(`Unsupported simulation scenario: ${scenario}`)

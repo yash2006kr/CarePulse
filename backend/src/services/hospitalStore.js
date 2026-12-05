@@ -748,3 +748,46 @@ export async function getLatestCheckpointForShare(visitorShareId) {
   }
   return memCheckpoints.find((c) => c.visitorShareId === visitorShareId) || null
 }
+
+export async function listActiveVisitorLocationsForEmergency() {
+  const now = Date.now()
+  let activeShares = []
+  if (isDatabaseConnected()) {
+    activeShares = (
+      await VisitorShareModel.find({
+        revokedAt: null,
+        expiresAt: { $gt: new Date() },
+      })
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean()
+    ).map(norm)
+  } else {
+    activeShares = Array.from(memShares.values()).filter(
+      (s) => !s.revokedAt && new Date(s.expiresAt).getTime() > now,
+    )
+  }
+
+  return Promise.all(
+    activeShares.map(async (s) => {
+      const shareId = String(s.id || s._id)
+      const cp = await getLatestCheckpointForShare(shareId)
+      const recordedMs = cp?.recordedAt ? new Date(cp.recordedAt).getTime() : null
+      const ageMinutes = recordedMs ? Math.round((now - recordedMs) / 60000) : null
+      return {
+        shareId,
+        passLabel: s.patientDisplayLabel,
+        assignedRoomNumber: s.roomNumber,
+        assignedRoomName: s.roomName,
+        floorName: s.floorName,
+        departmentName: s.departmentName,
+        lastCheckpointLabel: cp?.sharingStatus === 'active' ? cp.checkpointLabel : null,
+        lastCheckpointFloorId: cp?.sharingStatus === 'active' ? cp.floorId : null,
+        recordedAt: cp?.recordedAt || s.createdAt,
+        ageMinutes,
+        isStale: ageMinutes === null || ageMinutes > 15,
+        locationNotice: 'Assigned room / last QR scan checkpoint only — not live continuous tracking.',
+      }
+    }),
+  )
+}

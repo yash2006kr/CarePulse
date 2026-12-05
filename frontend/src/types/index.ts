@@ -9,29 +9,37 @@ export interface AuthUser {
   title: string
   departmentId: string
   avatarInitials: string
+  linkedPatientId?: string | null
   isDemo: boolean
 }
+
+export type PatientVerificationStatus = 'pending_verification' | 'verified' | 'rejected'
 
 export interface Patient {
   id: string
   patientCode: string
   fullName: string
   email: string
-  age: number
-  gender: 'Male' | 'Female' | 'Other'
+  age: number | null
+  dateOfBirth?: string | null
+  gender: 'Male' | 'Female' | 'Other' | 'Prefer not to say'
   bloodGroup: string
   phone: string
   admissionStatus: 'outpatient' | 'admitted' | 'observation' | 'discharged'
-  assignedDoctorId: string
-  assignedDoctorName?: string
-  departmentId: string
-  departmentName?: string
+  verificationStatus?: PatientVerificationStatus
+  verifiedAt?: string | null
+  verifiedBy?: string | null
+  assignedDoctorId: string | null
+  assignedDoctorName?: string | null
+  departmentId: string | null
+  departmentName?: string | null
   roomId: string | null
   roomNumber?: string | null
-  floor?: string
+  floor?: string | null
   bedNumber: string | null
   monitoringStatus: 'normal' | 'attention' | 'critical'
   baselineNote: string
+  createdAt?: string
   isDemo?: boolean
 }
 
@@ -157,8 +165,8 @@ export interface ActivityItem {
 export interface PatientDashboardPayload {
   isDemo: boolean
   patient: Patient
-  assignedDoctor: Staff
-  department: Department
+  assignedDoctor: Staff | null
+  department: Department | null
   room: Room | null
   appointments: Appointment[]
   monitoringOverview: {
@@ -691,5 +699,195 @@ export interface PublicVisitorPassPayload {
     floors: HospitalFloor[]
     rooms: HospitalRoom3D[]
     nodes: NavigationNode[]
+  }
+}
+
+// ---------- Part 5: 3D Hospital Emergency Fire Evacuation Simulator ----------
+export type OccupantCategory =
+  | 'mobile_patient'
+  | 'wheelchair_user'
+  | 'bedridden_patient'
+  | 'icu_patient'
+  | 'visitor'
+  | 'staff'
+
+export type OccupantMovementStatus =
+  | 'awaiting_evacuation'
+  | 'assistance_required'
+  | 'evacuating'
+  | 'reached_safe_exit'
+  | 'awaiting_staff_coordination'
+
+export interface HospitalEvacuationScenario {
+  scenarioId: string
+  scenarioName: string
+  incidentType: 'pharmacy_fire' | 'opd_waiting_fire' | 'ward_fire' | 'corridor_smoke' | 'lab_chemical_fire' | 'custom'
+  incidentLocationRoomId: string
+  incidentLocationLabel: string
+  affectedFloor: string
+  affectedFloorNumber: number
+  affectedDepartment: string
+  affectedZones: string[]
+  blockedPaths: string[]
+  blockedExits: string[]
+  approveEvacuationLift: boolean
+  simulationSpeed: number
+  scenarioStatus: 'draft' | 'running' | 'paused' | 'completed' | 'reset'
+  elapsedSeconds: number
+  isDemo: boolean
+  createdBy: string
+  createdAt?: string
+}
+
+export interface EmergencyExit {
+  exitId: string
+  floorId: string
+  floorNumber: number
+  exitName: string
+  location: string
+  navNodeId: string
+  coordinates: { x: number; y: number; z: number }
+  accessibility: boolean
+  availabilityStatus: 'available' | 'restricted' | 'blocked'
+  assemblyPointId: string
+  assemblyPointName: string
+  assemblyCoordinates: { x: number; y: number; z: number }
+  capacityFlow: number
+}
+
+export interface EvacuationWaypoint {
+  nodeId: string
+  label: string
+  floorId: string
+  floorNumber: number
+  nodeType: string
+  coordinates: { x: number; y: number; z: number }
+}
+
+export interface SimulationOccupant {
+  simulationOccupantId: string
+  scenarioId: string
+  displayLabel: string
+  occupantCategory: OccupantCategory
+  startingRoom: string
+  startingRoomNumber: string
+  startingNodeId: string
+  floorId: string
+  floorNumber: number
+  destinationExit: string | null
+  destinationExitName: string | null
+  assemblyPointName: string | null
+  assignedRoute: EvacuationWaypoint[]
+  routeStatus: 'approved' | 'assisted_refuge' | 'no_route_intervention_required'
+  assistanceRequired: boolean
+  assignedStaffTeam: string | null
+  movementStatus: OccupantMovementStatus
+  progressRatio: number
+  speedMps: number
+  isDemo: boolean
+}
+
+export interface EvacuationFloorProgress {
+  scenarioId: string
+  floorId: string
+  floorNumber: number
+  floorName: string
+  totalOccupants: number
+  evacuatedCount: number
+  evacuatingCount: number
+  assistanceRequiredCount: number
+  awaitingCoordinationCount: number
+  remainingCount: number
+  noRouteCount: number
+  recordedAt: string
+}
+
+export interface EvacuationRouteBundle {
+  routeId: string
+  floorId: string
+  floorNumber: number
+  destinationExit: string | null
+  destinationExitName: string | null
+  routeStatus: 'approved' | 'assisted_refuge' | 'no_route_intervention_required'
+  accessibleOnly: boolean
+  waypoints: EvacuationWaypoint[]
+}
+
+export interface ScenarioPlanSummary {
+  scenario: HospitalEvacuationScenario
+  exits: EmergencyExit[]
+  openExits: EmergencyExit[]
+  affectedRoomIds: string[]
+  blockedNodeIds: string[]
+  evacuationRoutes: EvacuationRouteBundle[]
+  occupants: SimulationOccupant[]
+  floorProgress: EvacuationFloorProgress[]
+}
+
+export interface EmergencyAcknowledgement {
+  ackId: string
+  incidentId: string
+  scenarioId: string
+  staffId: string
+  staffName: string
+  staffRole: string
+  acknowledgementStatus: 'acknowledged' | 'en_route' | 'assisting_patients' | 'sector_cleared'
+  responseNotes: string
+  acknowledgedAt: string
+}
+
+export interface EmergencyIncident {
+  incidentId: string
+  scenarioId: string
+  scenarioName: string
+  incidentLocation: string
+  affectedFloorId: string
+  affectedFloorName: string
+  affectedDepartment: string
+  affectedZones: string[]
+  blockedPaths: string[]
+  severityLabel: string
+  status: 'active' | 'paused' | 'resolved'
+  approvedRoutesSummary: string[]
+  assistanceSummary: string
+  isSimulated: boolean
+  createdBy: string
+  createdAt: string
+  closedAt: string | null
+  acknowledgements?: EmergencyAcknowledgement[]
+}
+
+export interface EmergencyIntegrationContext {
+  crowdByFloor: {
+    floorId: string
+    floorName: string
+    totalReportedCrowd: number
+    congestedZones: { zoneId: string; zoneName: string; crowdStatus: string; occupancy: string }[]
+    isStale: boolean
+    lastUpdatedMinutesAgo: number | null
+    safetyNote: string
+  }[]
+  visitorLocations: {
+    shareId: string
+    passLabel: string
+    assignedRoomNumber: string
+    assignedRoomName: string
+    floorName: string
+    departmentName: string
+    lastCheckpointLabel: string | null
+    lastCheckpointFloorId: string | null
+    recordedAt: string
+    ageMinutes: number | null
+    isStale: boolean
+    locationNotice: string
+  }[]
+  respiratoryAttentionSummary: {
+    attentionPatientsCount: number
+    note: string
+  }
+  sharedHospitalLayout: {
+    floorCount: number
+    roomCount: number
+    navNodeCount: number
   }
 }

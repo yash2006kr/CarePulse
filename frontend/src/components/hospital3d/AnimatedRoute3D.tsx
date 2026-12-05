@@ -64,11 +64,19 @@ export function AnimatedRoute3D({
       <Line
         points={points}
         color={color}
-        lineWidth={dashed ? 2.5 : 4.2}
+        lineWidth={dashed ? 3 : 5}
         dashed={dashed}
         dashSize={0.8}
         gapSize={0.5}
       />
+
+      {/* Glowing directional breadcrumb spheres along waypoints */}
+      {points.slice(1, -1).map((pt, idx) => (
+        <mesh key={idx} position={[pt.x, pt.y - 0.1, pt.z]}>
+          <sphereGeometry args={[0.18, 10, 10]} />
+          <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.65} />
+        </mesh>
+      ))}
 
       {/* Start marker */}
       <mesh position={startPt}>

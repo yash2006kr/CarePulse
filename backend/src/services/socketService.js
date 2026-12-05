@@ -1,15 +1,17 @@
 import { Server } from 'socket.io'
 import { DEMO_USERS } from '../data/demoSeed.js'
+import { verifyAuthToken } from '../middleware/authMiddleware.js'
 
 let ioInstance = null
 
-// Maps demo user IDs to their patient profile ID when role === 'patient'
+// Maps user auth claims strictly to their own patient profile ID (never exposes another patient's record)
 export function resolvePatientIdForAuth(auth) {
   if (!auth) return null
   if (auth.role === 'patient') {
+    if (auth.patientId) return auth.patientId
     const user = DEMO_USERS.find((u) => u.id === auth.userId)
     if (user?.userCode === 'PT-2048') return 'pat-1'
-    return 'pat-1'
+    return auth.userId || null
   }
   return null
 }
@@ -24,14 +26,11 @@ export function initSocketServer(httpServer, corsOrigin) {
 
   ioInstance.use((socket, next) => {
     const token = socket.handshake.auth?.token || ''
-    if (!String(token).startsWith('demo-token:')) {
+    const verified = verifyAuthToken(String(token))
+    if (!verified) {
       return next(new Error('Unauthorized socket connection'))
     }
-    const [, role, userId] = String(token).split(':')
-    if (!['patient', 'staff', 'admin'].includes(role)) {
-      return next(new Error('Invalid role'))
-    }
-    socket.data.auth = { role, userId }
+    socket.data.auth = verified
     return next()
   })
 
@@ -108,4 +107,37 @@ export function emitCrowdAlertUpdated({ alert }) {
 export function emitCrowdCameraStatus({ camera }) {
   if (!ioInstance) return
   ioInstance.to('role:admin').to('role:staff').emit('crowd:camera:status', { camera })
+}
+
+// ---------- Part 5: Emergency Evacuation Simulation Events (Admin & Staff) ----------
+
+export function emitRealtimeEvent(eventName, payload) {
+  if (!ioInstance) return
+  ioInstance.to('role:admin').to('role:staff').emit(eventName, payload)
+}
+
+export function emitPersistentNotificationNew(notification) {
+  if (!ioInstance || !notification) return
+  const roles = Array.isArray(notification.targetRoles) ? notification.targetRoles : []
+  let target = ioInstance
+  let hasTarget = false
+
+  for (const role of roles) {
+    if (role === 'patient') {
+      if (notification.relatedPatientId) {
+        target = target.to(`patient:${notification.relatedPatientId}`)
+        hasTarget = true
+      } else {
+        target = target.to('role:patient')
+        hasTarget = true
+      }
+    } else if (role === 'staff' || role === 'admin') {
+      target = target.to(`role:${role}`)
+      hasTarget = true
+    }
+  }
+
+  if (hasTarget) {
+    target.emit('notification:new', { notification })
+  }
 }

@@ -10,20 +10,20 @@ export interface LoginResponse {
 // Public non-sensitive demo account identifiers (passwords are never stored in browser storage)
 export const DEMO_ACCOUNTS: Record<UserRole, { identifier: string; userCode: string; label: string; name: string }> = {
   patient: {
-    identifier: 'patient@carepulse.demo',
+    identifier: 'patient.demo@carepulse.test',
     userCode: 'PT-2048',
     label: 'Patient / Visitor',
     name: 'Aarav Sharma',
   },
   staff: {
-    identifier: 'staff@carepulse.demo',
+    identifier: 'staff.demo@carepulse.test',
     userCode: 'ST-1084',
     label: 'Medical Staff',
     name: 'Dr. Priya Nair',
   },
   admin: {
-    identifier: 'admin@carepulse.demo',
-    userCode: 'AD-0102',
+    identifier: 'admin.demo@carepulse.test',
+    userCode: 'AD-1001',
     label: 'Hospital Administrator',
     name: 'Vikram Menon',
   },
@@ -35,7 +35,7 @@ const LOCAL_FALLBACK_USERS: Record<UserRole, AuthUser> = {
     userCode: 'PT-2048',
     role: 'patient',
     name: 'Aarav Sharma',
-    email: 'patient@carepulse.demo',
+    email: 'patient.demo@carepulse.test',
     title: 'Admitted Patient · Pulmonary Care',
     departmentId: 'dept-pulm',
     avatarInitials: 'AS',
@@ -46,7 +46,7 @@ const LOCAL_FALLBACK_USERS: Record<UserRole, AuthUser> = {
     userCode: 'ST-1084',
     role: 'staff',
     name: 'Dr. Priya Nair',
-    email: 'staff@carepulse.demo',
+    email: 'staff.demo@carepulse.test',
     title: 'Senior Pulmonology Resident',
     departmentId: 'dept-pulm',
     avatarInitials: 'PN',
@@ -54,10 +54,10 @@ const LOCAL_FALLBACK_USERS: Record<UserRole, AuthUser> = {
   },
   admin: {
     id: 'usr-admin-1',
-    userCode: 'AD-0102',
+    userCode: 'AD-1001',
     role: 'admin',
     name: 'Vikram Menon',
-    email: 'admin@carepulse.demo',
+    email: 'admin.demo@carepulse.test',
     title: 'Hospital Operations Director',
     departmentId: 'dept-admin',
     avatarInitials: 'VM',
@@ -92,6 +92,32 @@ export async function loginUser(params: {
     }
     throw error
   }
+}
+
+export interface RegisterPatientPayload {
+  fullName: string
+  email: string
+  mobileNumber: string
+  dateOfBirth: string
+  gender?: string
+  password: string
+  confirmPassword: string
+}
+
+export interface RegisterPatientResponse {
+  ok: boolean
+  message: string
+  user: AuthUser & {
+    patientId: string
+    verificationStatus: string
+  }
+}
+
+export async function registerPatient(payload: RegisterPatientPayload): Promise<RegisterPatientResponse> {
+  return apiRequest<RegisterPatientResponse>('/auth/register/patient', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
 
 export async function requestPasswordReset(identifier: string): Promise<{ ok: boolean; message: string }> {

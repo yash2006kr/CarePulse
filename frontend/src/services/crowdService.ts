@@ -6,7 +6,7 @@ import type {
   CrowdSnapshot,
   CrowdZoneDetail,
 } from '@/types'
-import { apiRequest } from './api'
+import { API_BASE, apiRequest } from './api'
 
 export function fetchCrowdOccupancy(token: string) {
   return apiRequest<CrowdOccupancyResponse>('/crowd/occupancy', {}, token)
@@ -117,7 +117,7 @@ export async function startVideoProcessing(
   token: string,
   formData: FormData,
 ): Promise<{ ok: boolean; cameraId: string; zoneId: string; status: string; modelBackend?: string }> {
-  const res = await fetch('/api/crowd/processing/start', {
+  const res = await fetch(`${API_BASE}/crowd/processing/start`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: formData,
@@ -139,7 +139,7 @@ export async function analyzeBrowserWebcamFrame(
   modelBackend: string
   annotatedImageBase64?: string
 }> {
-  const res = await fetch('/api/crowd/processing/analyze-frame', {
+  const res = await fetch(`${API_BASE}/crowd/processing/analyze-frame`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: formData,

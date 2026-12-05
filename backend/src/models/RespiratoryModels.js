@@ -56,11 +56,11 @@ const patientMonitoringProfileSchema = new mongoose.Schema(
     simulationActive: { type: Boolean, default: false },
     activeScenario: {
       type: String,
-      enum: ['normal', 'concerning_trend', 'patient_sos'],
+      enum: ['normal', 'concerning_trend', 'patient_sos', 'auto_episode'],
       default: 'normal',
     },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'patientmonitoringprofiles' },
 )
 
 export const PatientMonitoringProfileModel =
@@ -81,7 +81,7 @@ const sensorReadingSchema = new mongoose.Schema(
     recordedAt: { type: Date, default: Date.now, index: true },
     simulated: { type: Boolean, default: true },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'sensorreadings' },
 )
 
 sensorReadingSchema.index({ patientId: 1, parameterType: 1, recordedAt: -1 })
@@ -107,7 +107,7 @@ const patientSymptomReportSchema = new mongoose.Schema(
       default: 'submitted',
     },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'patientsymptomreports' },
 )
 
 export const PatientSymptomReportModel =
@@ -159,7 +159,7 @@ const respiratoryAlertSchema = new mongoose.Schema(
     },
     responseNotes: { type: [responseNoteSchema], default: [] },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'respiratoryalerts' },
 )
 
 respiratoryAlertSchema.index({ status: 1, priority: 1, createdAt: -1 })

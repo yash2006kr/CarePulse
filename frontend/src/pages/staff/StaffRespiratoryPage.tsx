@@ -51,7 +51,7 @@ export function StaffRespiratoryPage() {
     missingOrStaleCount: 0,
   })
   const [alerts, setAlerts] = useState<RespiratoryAlert[]>([])
-  const [alertTab, setAlertTab] = useState<'active' | 'history'>('active')
+  const [alertTab, setAlertTab] = useState<'new' | 'acknowledged' | 'resolved'>('new')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [showSimulator, setShowSimulator] = useState(false)
@@ -127,7 +127,10 @@ export function StaffRespiratoryPage() {
   if (error) return <ErrorState message={error} onRetry={() => void loadAll()} />
 
   const activeAlerts = alerts.filter((a) => a.status === 'active')
-  const visibleAlerts = alertTab === 'active' ? activeAlerts : alerts
+  const ackedAlerts = alerts.filter((a) => a.status === 'acknowledged')
+  const resolvedAlerts = alerts.filter((a) => a.status === 'reviewed')
+  const visibleAlerts =
+    alertTab === 'new' ? activeAlerts : alertTab === 'acknowledged' ? ackedAlerts : resolvedAlerts
 
   const runningMap: Record<string, { running: boolean; scenario: string }> = {}
   for (const p of patients) {
@@ -315,30 +318,44 @@ export function StaffRespiratoryPage() {
               Alerts remain in auditable history even after subsequent readings normalize.
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               size="sm"
-              variant={alertTab === 'active' ? 'default' : 'outline'}
-              onClick={() => setAlertTab('active')}
+              variant={alertTab === 'new' ? 'default' : 'outline'}
+              onClick={() => setAlertTab('new')}
             >
-              Unacknowledged ({activeAlerts.length})
+              New Alerts ({activeAlerts.length})
             </Button>
             <Button
               type="button"
               size="sm"
-              variant={alertTab === 'history' ? 'default' : 'outline'}
-              onClick={() => setAlertTab('history')}
+              variant={alertTab === 'acknowledged' ? 'default' : 'outline'}
+              onClick={() => setAlertTab('acknowledged')}
             >
-              Full Audit History ({alerts.length})
+              Acknowledged ({ackedAlerts.length})
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={alertTab === 'resolved' ? 'default' : 'outline'}
+              onClick={() => setAlertTab('resolved')}
+            >
+              Resolved ({resolvedAlerts.length})
             </Button>
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
           {visibleAlerts.length === 0 ? (
             <EmptyState
-              title={alertTab === 'active' ? 'No unacknowledged alerts' : 'No alert history recorded'}
-              description="All active respiratory and SOS alerts have been acknowledged."
+              title={
+                alertTab === 'new'
+                  ? 'No new unacknowledged alerts'
+                  : alertTab === 'acknowledged'
+                    ? 'No alerts awaiting resolution'
+                    : 'No resolved alerts in history'
+              }
+              description="Alert state transitions appear automatically here without duplicates."
             />
           ) : (
             visibleAlerts.map((alert) => (
@@ -349,7 +366,16 @@ export function StaffRespiratoryPage() {
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={alert.priority} />
-                    <StatusBadge status={alert.status} />
+                    <StatusBadge
+                      status={alert.status}
+                      label={
+                        alert.status === 'active'
+                          ? 'New / Unresolved'
+                          : alert.status === 'acknowledged'
+                            ? 'Acknowledged'
+                            : 'Resolved'
+                      }
+                    />
                     <Link
                       to={`/staff/respiratory-monitoring/${alert.patientId}`}
                       className="text-sm font-semibold text-slate-900 hover:text-teal-700 hover:underline"

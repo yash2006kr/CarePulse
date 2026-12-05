@@ -1,309 +1,504 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Activity, BedDouble, Clock, SlidersHorizontal } from 'lucide-react'
-import { useAuth } from '@/context/AuthContext'
-import { useNotifications } from '@/context/NotificationContext'
-import { useSocket } from '@/context/SocketContext'
-import {
-  fetchPatientMonitoringDetail,
-  postSensorReading,
-  submitSymptomReport,
-} from '@/services/respiratoryService'
-import type { PatientMonitoringDetailResponse } from '@/types'
-import { DemoBanner } from '@/components/common/DemoBanner'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Activity, AlertTriangle, CheckCircle2, HeartPulse, Play, Square, Wind } from 'lucide-react'
 import { StatusBadge } from '@/components/common/StatusBadge'
-import { EmptyState, ErrorState, LoadingState, SuccessBanner } from '@/components/common/StateViews'
-import { RoomDetailDialog } from '@/components/respiratory/RoomDetailDialog'
-import { SimulationControlPanel } from '@/components/respiratory/SimulationControlPanel'
-import { SymptomReportForm } from '@/components/respiratory/SymptomReportForm'
 import { TrendChart } from '@/components/respiratory/TrendChart'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input, Label } from '@/components/ui/input'
+import { useAuth } from '@/context/AuthContext'
+import { useNotifications } from '@/context/NotificationContext'
+import { useSocket } from '@/context/SocketContext'
+import { getPatientAlertUiStrings, localizeAlertReason } from '@/utils/alertTranslations'
+import {
+  fetchPatientMonitoringDetail,
+  startSimulation,
+  stopSimulation,
+} from '@/services/respiratoryService'
+import type {
+  PatientMonitoringDetailResponse,
+  RespiratoryAlert,
+  RespiratoryParameterType,
+  RespiratoryReading,
+} from '@/types'
+import { cn } from '@/utils/cn'
 
-const OWN_PATIENT_ID = 'pat-1'
+const PARAM_TABS: {
+  key: RespiratoryParameterType
+  label: string
+  unit: string
+  minDomain: number
+  maxDomain: number
+  accentColor: string
+}[] = [
+  { key: 'spo2', label: 'SpO₂', unit: '%', minDomain: 84, maxDomain: 100, accentColor: '#0d9488' },
+  { key: 'heart_rate', label: 'Heart Rate', unit: 'bpm', minDomain: 50, maxDomain: 145, accentColor: '#0284c7' },
+  {
+    key: 'respiratory_rate',
+    label: 'Respiratory Rate',
+    unit: 'breaths/min',
+    minDomain: 10,
+    maxDomain: 34,
+    accentColor: '#0f766e',
+  },
+  { key: 'pef', label: 'PEF', unit: 'L/min', minDomain: 240, maxDomain: 520, accentColor: '#1d4ed8' },
+]
+
+function getVitalStatus(
+  param: RespiratoryParameterType,
+  value: number | null,
+  profile: PatientMonitoringDetailResponse['profile'],
+): 'normal' | 'attention' | 'high_priority' {
+  if (value === null) return 'normal'
+  const rules = profile.configuredMonitoringRules
+  if (param === 'spo2') {
+    if (value < rules.spo2HighPriorityBelow) return 'high_priority'
+    if (value < rules.spo2AttentionBelow) return 'attention'
+    return 'normal'
+  }
+  if (param === 'heart_rate') {
+    if (value > rules.hrHighPriorityAbove) return 'high_priority'
+    if (value > rules.hrAttentionAbove || value < rules.hrAttentionBelow) return 'attention'
+    return 'normal'
+  }
+  if (param === 'respiratory_rate') {
+    if (value > rules.rrHighPriorityAbove) return 'high_priority'
+    if (value > rules.rrAttentionAbove) return 'attention'
+    return 'normal'
+  }
+  const base = profile.referenceValues.pefBaselineLpm
+  if (base) {
+    const dropPct = ((base - value) / base) * 100
+    if (dropPct >= 35) return 'high_priority'
+    if (dropPct >= rules.pefDropPercentAttention) return 'attention'
+  }
+  return 'normal'
+}
+
+function getTrendArrow(series: RespiratoryReading[]): string {
+  if (series.length < 2) return '→ Stable'
+  const prev = series[series.length - 2].value
+  const curr = series[series.length - 1].value
+  const diff = curr - prev
+  if (Math.abs(diff) < 0.5) return '→ Steady'
+  return diff > 0 ? `↑ +${Number(diff.toFixed(1))}` : `↓ ${Number(diff.toFixed(1))}`
+}
 
 export function PatientRespiratoryPage() {
-  const { token } = useAuth()
-  const { pushNotification } = useNotifications()
-  const { connectionState, subscribe } = useSocket()
+  const { user, token } = useAuth()
+  const patientSelfId = user?.linkedPatientId || (user?.isDemo ? 'pat-1' : '')
+  const { preferredAlertLanguage } = useNotifications()
+  const { subscribe } = useSocket()
+  const alertStrings = getPatientAlertUiStrings(preferredAlertLanguage)
 
   const [detail, setDetail] = useState<PatientMonitoringDetailResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [roomOpen, setRoomOpen] = useState(false)
-  const [showSim, setShowSim] = useState(true)
+  const [unassigned, setUnassigned] = useState(false)
+  const [simPending, setSimPending] = useState(false)
+  const [simStageLabel, setSimStageLabel] = useState<string | null>(null)
+  const [activeChartParam, setActiveChartParam] = useState<RespiratoryParameterType>('spo2')
 
-  const [pefValue, setPefValue] = useState('')
-  const [pefSaved, setPefSaved] = useState<string | null>(null)
-
-  const loadOwnMonitoring = useCallback(async () => {
+  const loadDetail = useCallback(async () => {
     if (!token) return
+    if (!patientSelfId) {
+      setUnassigned(true)
+      setLoading(false)
+      return
+    }
     try {
-      const res = await fetchPatientMonitoringDetail(token, OWN_PATIENT_ID)
+      const res = await fetchPatientMonitoringDetail(token, patientSelfId)
       setDetail(res)
+      setUnassigned(false)
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load your health monitoring.')
+      const msg = err instanceof Error ? err.message : 'Unable to load respiratory monitoring.'
+      if (msg.toLowerCase().includes('not found') || msg.includes('404')) {
+        setUnassigned(true)
+        setError(null)
+      } else {
+        setError(msg)
+      }
     } finally {
       setLoading(false)
     }
-  }, [token])
+  }, [token, patientSelfId])
 
   useEffect(() => {
-    void loadOwnMonitoring()
-  }, [loadOwnMonitoring])
+    void loadDetail()
+  }, [loadDetail])
 
   useEffect(() => {
-    const unsubs = [
-      subscribe('respiratory:reading:new', () => void loadOwnMonitoring()),
-      subscribe('respiratory:alert:new', () => void loadOwnMonitoring()),
-      subscribe('respiratory:sos:new', () => void loadOwnMonitoring()),
-      subscribe('respiratory:alert:updated', () => void loadOwnMonitoring()),
-      subscribe('respiratory:simulation:status', () => void loadOwnMonitoring()),
-    ]
-    return () => unsubs.forEach((u) => u())
-  }, [subscribe, loadOwnMonitoring])
+    const unsubReading = subscribe<{ patientId: string; reading: RespiratoryReading; monitoringStatus: string }>(
+      'respiratory:reading:new',
+      (payload) => {
+        if (!patientSelfId || payload.patientId !== patientSelfId) return
+        setDetail((prev) => {
+          if (!prev) return prev
+          const param = payload.reading.parameterType
+          const existingSeries = prev.history[param] || []
+          const nextSeries = [...existingSeries.slice(-19), payload.reading]
+          return {
+            ...prev,
+            profile: {
+              ...prev.profile,
+              monitoringStatus: payload.monitoringStatus as PatientMonitoringDetailResponse['profile']['monitoringStatus'],
+            },
+            latestReadings: { ...prev.latestReadings, [param]: payload.reading },
+            history: { ...prev.history, [param]: nextSeries },
+          }
+        })
+      },
+    )
 
-  useEffect(() => {
-    if (connectionState === 'connected') return
-    const timer = setInterval(() => void loadOwnMonitoring(), 6000)
-    return () => clearInterval(timer)
-  }, [connectionState, loadOwnMonitoring])
+    const upsertAlert = (payload: { alert: RespiratoryAlert; monitoringStatus: string }) => {
+      if (!patientSelfId || payload.alert.patientId !== patientSelfId) return
+      setDetail((prev) => {
+        if (!prev) return prev
+        const filtered = prev.alerts.filter((a) => a.id !== payload.alert.id)
+        return {
+          ...prev,
+          profile: {
+            ...prev.profile,
+            monitoringStatus: payload.monitoringStatus as PatientMonitoringDetailResponse['profile']['monitoringStatus'],
+          },
+          alerts: [payload.alert, ...filtered],
+        }
+      })
+    }
 
-  async function handleSubmitSymptom(payload: {
-    symptoms: string[]
-    reportedSeverity: 'mild' | 'moderate' | 'severe'
-    notes: string
-    isSos: boolean
-  }) {
-    if (!token) return
-    await submitSymptomReport(token, {
-      patientId: OWN_PATIENT_ID,
-      ...payload,
-    })
-    pushNotification({
-      title: payload.isSos ? 'SOS Assistance Dispatched' : 'Symptom Report Submitted',
-      description: 'Your medical team has received your update.',
-      severity: payload.isSos ? 'critical' : 'warning',
-      timestamp: 'Just now',
-      roles: ['patient'],
-    })
-    await loadOwnMonitoring()
+    const unsubAlertNew = subscribe<{ alert: RespiratoryAlert; monitoringStatus: string }>(
+      'respiratory:alert:new',
+      upsertAlert,
+    )
+    const unsubAlertUpdated = subscribe<{ alert: RespiratoryAlert; monitoringStatus: string }>(
+      'respiratory:alert:updated',
+      upsertAlert,
+    )
+    const unsubSim = subscribe<{ patientId: string; running: boolean; stage?: string }>(
+      'respiratory:simulation:status',
+      (payload) => {
+        if (!patientSelfId || payload.patientId !== patientSelfId) return
+        if (!payload.running) {
+          setSimStageLabel(null)
+        } else if (payload.stage) {
+          setSimStageLabel(
+            payload.stage === 'critical'
+              ? 'Stage 3 · Critical Distress'
+              : payload.stage === 'attention'
+                ? 'Stage 2 · Early Warning'
+                : 'Stage 1 · Normal Baseline',
+          )
+        }
+        setDetail((prev) =>
+          prev ? { ...prev, simulation: { ...prev.simulation, running: payload.running } } : prev,
+        )
+      },
+    )
+
+    return () => {
+      unsubReading()
+      unsubAlertNew()
+      unsubAlertUpdated()
+      unsubSim()
+    }
+  }, [subscribe, patientSelfId])
+
+  const handleToggleSimulation = async () => {
+    if (!token || !detail || !patientSelfId) return
+    setSimPending(true)
+    setError(null)
+    try {
+      if (detail.simulation.running) {
+        await stopSimulation(token, patientSelfId)
+        setSimStageLabel(null)
+      } else {
+        setSimStageLabel('Stage 1 · Normal Baseline')
+        await startSimulation(token, patientSelfId, 'auto_episode')
+      }
+      await loadDetail()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to toggle respiratory simulation.')
+    } finally {
+      setSimPending(false)
+    }
   }
 
-  async function handleManualPef(e: FormEvent) {
-    e.preventDefault()
-    if (!token || !pefValue.trim()) return
-    setPefSaved(null)
-    await postSensorReading(token, {
-      patientId: OWN_PATIENT_ID,
-      parameterType: 'pef',
-      value: Number(pefValue),
-      source: 'Patient Self-Entered Peak Flow',
-      simulated: true,
-    })
-    setPefSaved(`Recorded peak flow reading of ${pefValue} L/min.`)
-    setPefValue('')
-    await loadOwnMonitoring()
+  const activeEpisodeAlert = useMemo(() => {
+    if (!detail) return null
+    return (
+      detail.alerts.find((a) => a.status === 'active' || a.status === 'acknowledged') ||
+      detail.alerts[0] ||
+      null
+    )
+  }, [detail])
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="h-24 animate-pulse rounded-xl bg-white border border-slate-200" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="h-28 animate-pulse rounded-xl bg-white border border-slate-200" />
+          <div className="h-28 animate-pulse rounded-xl bg-white border border-slate-200" />
+          <div className="h-28 animate-pulse rounded-xl bg-white border border-slate-200" />
+          <div className="h-28 animate-pulse rounded-xl bg-white border border-slate-200" />
+        </div>
+      </div>
+    )
   }
 
-  if (loading) return <LoadingState message="Loading your health monitoring..." />
-  if (error || !detail) return <ErrorState message={error || 'Unable to load monitoring.'} onRetry={() => void loadOwnMonitoring()} />
+  if (unassigned) {
+    return (
+      <Card>
+        <CardContent className="p-8 text-center space-y-3">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 border border-teal-200 text-teal-700">
+            <Activity className="h-6 w-6" />
+          </div>
+          <h2 className="text-lg font-semibold text-slate-900">
+            Respiratory Monitoring Not Configured Yet
+          </h2>
+          <p className="mx-auto max-w-md text-sm text-slate-600">
+            Your bedside respiratory monitoring profile has not been assigned yet. Once a clinician or hospital administrator verifies your account and assigns a care team, live respiratory telemetry will appear here.
+          </p>
+        </CardContent>
+      </Card>
+    )
+  }
 
-  const { profile, latestReadings, history, alerts, simulation } = detail
-  const rules = profile.configuredMonitoringRules
-  const pefRef = profile.referenceValues.pefBaselineLpm
+  if (!detail) {
+    return (
+      <Card>
+        <CardContent className="p-6 text-sm text-rose-700">
+          {error || 'Respiratory monitoring profile unavailable.'}
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const { profile, latestReadings, history, simulation } = detail
+  const currentTab = PARAM_TABS.find((t) => t.key === activeChartParam) || PARAM_TABS[0]
+  const thresholdForTab =
+    activeChartParam === 'spo2'
+      ? profile.configuredMonitoringRules.spo2AttentionBelow
+      : activeChartParam === 'heart_rate'
+        ? profile.configuredMonitoringRules.hrAttentionAbove
+        : activeChartParam === 'respiratory_rate'
+          ? profile.configuredMonitoringRules.rrAttentionAbove
+          : profile.referenceValues.pefBaselineLpm
+            ? Math.round(
+                profile.referenceValues.pefBaselineLpm *
+                  (1 - profile.configuredMonitoringRules.pefDropPercentAttention / 100),
+              )
+            : null
 
   return (
-    <div className="space-y-6">
-      <DemoBanner note="This portal shows only your own monitoring records. Demo sensor readings are marked SIMULATED and are not clinical advice." />
-
-      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-teal-700">
-              My Health Monitoring · {profile.patientCode}
-            </span>
-            <StatusBadge status={profile.monitoringStatus} />
+    <div className="space-y-5">
+      {/* Compact Patient Clinical Header + Single Simulation Control */}
+      <Card>
+        <CardContent className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold text-slate-900">{profile.patientName}</h1>
+              <StatusBadge status={profile.monitoringStatus} />
+              <Badge variant="info">SIMULATED DATA</Badge>
+              {simStageLabel && simulation.running && (
+                <Badge variant="default" className="bg-teal-50 text-teal-800 border border-teal-200">
+                  {simStageLabel}
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              {profile.patientCode} · {profile.departmentName} · Room {profile.assignedRoom.roomNumber} (
+              {profile.assignedRoom.floor}) · {profile.configuredMonitoringRules.profileName}
+            </p>
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-            {profile.patientName}
-          </h1>
-          <p className="text-sm text-slate-600">
-            View your latest respiratory readings, log symptoms, or request immediate help.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => setRoomOpen(true)}>
-            <BedDouble className="h-4 w-4 text-teal-700" />
-            Room {profile.assignedRoom.roomNumber}
+          <Button
+            type="button"
+            size="lg"
+            disabled={simPending}
+            variant={simulation.running ? 'destructive' : 'default'}
+            onClick={() => void handleToggleSimulation()}
+            className="shrink-0 font-semibold"
+          >
+            {simulation.running ? (
+              <>
+                <Square className="h-4 w-4" />
+                STOP SIMULATION
+              </>
+            ) : (
+              <>
+                <Play className="h-4 w-4" />
+                START RESPIRATORY SIMULATION
+              </>
+            )}
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => setShowSim((v) => !v)}>
-            <SlidersHorizontal className="h-4 w-4" />
-            {showSim ? 'Hide Demo Simulator' : 'Demo Simulator'}
-          </Button>
+        </CardContent>
+      </Card>
+
+      {error && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+          {error}
         </div>
-      </div>
+      )}
 
-      {/* Prominent Symptom Reporting & SOS */}
-      <SymptomReportForm onSubmitReport={handleSubmitSymptom} />
-
-      {/* Latest Available Readings Summary */}
+      {/* 4 Compact Vital Metric Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          { label: 'SpO₂ Oxygen', reading: latestReadings.spo2, unit: '%' },
-          { label: 'Heart Rate', reading: latestReadings.heart_rate, unit: 'bpm' },
-          { label: 'Respiratory Rate', reading: latestReadings.respiratory_rate, unit: 'breaths/min' },
-          { label: 'Peak Flow (PEF)', reading: latestReadings.pef, unit: 'L/min' },
-        ].map((card) => (
-          <Card key={card.label}>
-            <CardContent className="p-4 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-500">{card.label}</span>
-                {card.reading?.simulated && (
-                  <Badge variant="info" className="px-1.5 py-0 text-[10px]">
-                    SIMULATED
-                  </Badge>
-                )}
-              </div>
-              <p className="text-2xl font-bold text-slate-900">
-                {card.reading ? `${card.reading.value} ${card.unit}` : 'No reading'}
-              </p>
-              <p className="flex items-center gap-1 text-[11px] text-slate-500">
-                <Clock className="h-3 w-3" />
-                {card.reading
-                  ? new Date(card.reading.recordedAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })
-                  : 'Awaiting measurement'}
-              </p>
-            </CardContent>
-          </Card>
-        ))}
+        {PARAM_TABS.map((meta) => {
+          const reading = latestReadings[meta.key]
+          const series = history[meta.key] || []
+          const val = reading ? reading.value : null
+          const vitalStatus = getVitalStatus(meta.key, val, profile)
+          const trendText = getTrendArrow(series)
+          const Icon =
+            meta.key === 'heart_rate' ? HeartPulse : meta.key === 'respiratory_rate' ? Wind : Activity
+
+          return (
+            <Card
+              key={meta.key}
+              className={cn(
+                'transition-colors',
+                vitalStatus === 'high_priority' && 'border-rose-300/90 bg-rose-50/70',
+                vitalStatus === 'attention' && 'border-amber-300/90 bg-amber-50/70',
+              )}
+            >
+              <CardContent className="p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <Icon className="h-3.5 w-3.5 text-teal-600" />
+                    {meta.label}
+                  </span>
+                  <StatusBadge status={vitalStatus} />
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-2xl font-bold text-slate-900">
+                    {val !== null ? val : '—'}{' '}
+                    <span className="text-xs font-medium text-slate-500">{meta.unit}</span>
+                  </p>
+                  <span className="text-xs font-medium text-slate-600">{trendText}</span>
+                </div>
+
+                <p className="text-[11px] text-slate-400">
+                  {reading
+                    ? `SIMULATED · ${new Date(reading.recordedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}`
+                    : 'No simulated reading yet'}
+                </p>
+              </CardContent>
+            </Card>
+          )
+        })}
       </div>
 
-      {/* Historical Measurement Trends */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <TrendChart
-          title="SpO₂ History"
-          unit="%"
-          readings={history.spo2}
-          minDomain={85}
-          maxDomain={100}
-          thresholdValue={rules.spo2AttentionBelow}
-          thresholdLabel={`Demo Target ≥ ${rules.spo2AttentionBelow}%`}
-        />
-        <TrendChart
-          title="Heart Rate History"
-          unit="bpm"
-          readings={history.heart_rate}
-          minDomain={50}
-          maxDomain={140}
-          accentColor="#0284c7"
-        />
-        <TrendChart
-          title="Respiratory Rate History"
-          unit="breaths/min"
-          readings={history.respiratory_rate}
-          minDomain={10}
-          maxDomain={32}
-          accentColor="#0f766e"
-        />
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Activity className="h-4.5 w-4.5 text-teal-700" />
-              Log Peak Expiratory Flow (PEF)
-            </CardTitle>
-            <CardDescription>
-              {pefRef
-                ? `Your recorded reference value: ${pefRef} L/min`
-                : 'Enter a manual peak-flow measurement.'}
-            </CardDescription>
+      {/* Switchable Trend Chart (1 chart at a time) + Consolidated Alert Episode Status */}
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader className="flex flex-col justify-between gap-3 pb-3 sm:flex-row sm:items-center">
+            <div>
+              <CardTitle className="text-base">Live Vital Trend (SIMULATED DATA)</CardTitle>
+              <CardDescription>Select a respiratory metric to inspect live trajectory.</CardDescription>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {PARAM_TABS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setActiveChartParam(t.key)}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                    activeChartParam === t.key
+                      ? 'border-teal-600 bg-teal-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
+                  )}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </CardHeader>
-          <CardContent className="space-y-3">
-            {pefSaved && <SuccessBanner message={pefSaved} />}
-            <form onSubmit={(e) => void handleManualPef(e)} className="flex items-end gap-2">
-              <div className="flex-1 space-y-1.5">
-                <Label htmlFor="patient-pef">Peak Flow Reading (L/min)</Label>
-                <Input
-                  id="patient-pef"
-                  type="number"
-                  min={50}
-                  max={900}
-                  placeholder="e.g. 440"
-                  value={pefValue}
-                  onChange={(e) => setPefValue(e.target.value)}
-                  required
-                />
+          <CardContent>
+            <TrendChart
+              title={`${currentTab.label} Trend`}
+              unit={currentTab.unit}
+              readings={history[activeChartParam] || []}
+              minDomain={currentTab.minDomain}
+              maxDomain={currentTab.maxDomain}
+              thresholdValue={thresholdForTab}
+              thresholdLabel={thresholdForTab ? `Threshold: ${thresholdForTab} ${currentTab.unit}` : undefined}
+              accentColor={currentTab.accentColor}
+            />
+          </CardContent>
+        </Card>
+
+        {/* Consolidated Automated Alert Episode Panel */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">{alertStrings.panelTitle}</CardTitle>
+            <CardDescription>{alertStrings.panelSubtitle}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {activeEpisodeAlert ? (
+              <div
+                className={cn(
+                  'rounded-xl border p-4 space-y-3',
+                  activeEpisodeAlert.status === 'reviewed'
+                    ? 'border-emerald-200 bg-emerald-50/50'
+                    : activeEpisodeAlert.priority === 'high_priority'
+                      ? 'border-rose-300 bg-rose-50/70'
+                      : 'border-amber-300 bg-amber-50/70',
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <StatusBadge status={activeEpisodeAlert.priority} />
+                  <StatusBadge status={activeEpisodeAlert.status} />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-start gap-2">
+                    {activeEpisodeAlert.status === 'reviewed' ? (
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    ) : (
+                      <AlertTriangle
+                        className={cn(
+                          'mt-0.5 h-4 w-4 shrink-0',
+                          activeEpisodeAlert.priority === 'high_priority' ? 'text-rose-600' : 'text-amber-600',
+                        )}
+                      />
+                    )}
+                    <p className="text-sm font-semibold text-slate-900">
+                      {localizeAlertReason(activeEpisodeAlert.triggeringReason, preferredAlertLanguage)}
+                    </p>
+                  </div>
+                  <p className="text-xs text-slate-600">Snapshot: {activeEpisodeAlert.recordedValue}</p>
+                </div>
+
+                <div className="border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-500 space-y-0.5">
+                  <p>{alertStrings.ruleLabel}: {activeEpisodeAlert.configuredRule}</p>
+                  <p>
+                    {alertStrings.openedLabel}: {new Date(activeEpisodeAlert.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </p>
+                  {activeEpisodeAlert.acknowledgedBy && (
+                    <p className="font-medium text-teal-800">
+                      {alertStrings.acknowledgedBy(activeEpisodeAlert.acknowledgedBy)}
+                    </p>
+                  )}
+                </div>
               </div>
-              <Button type="submit">Log PEF</Button>
-            </form>
-            {history.pef.length > 0 && (
-              <p className="text-xs text-slate-600">
-                Latest logged PEF: <strong>{history.pef[history.pef.length - 1].value} L/min</strong>
-              </p>
+            ) : (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 text-center space-y-1.5">
+                <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-600" />
+                <p className="text-sm font-semibold text-slate-900">{alertStrings.allNormalTitle}</p>
+                <p className="text-xs text-slate-500">
+                  {alertStrings.allNormalDesc}
+                </p>
+              </div>
             )}
           </CardContent>
         </Card>
       </div>
-
-      {/* Patient Alert & Request Status */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">My Alert &amp; Assistance Request Status</CardTitle>
-          <CardDescription>Live acknowledgement status from your care team</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2.5">
-          {alerts.length === 0 ? (
-            <EmptyState
-              title="No active alerts"
-              description="Your recent requests and monitoring status are clear."
-            />
-          ) : (
-            alerts.map((alert) => (
-              <div
-                key={alert.id}
-                className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 sm:flex-row sm:items-center"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge status={alert.priority} />
-                    <StatusBadge status={alert.status} />
-                    <span className="text-xs font-semibold text-slate-900">{alert.triggeringReason}</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    {new Date(alert.createdAt).toLocaleString()}
-                    {alert.acknowledgedBy ? ` · Reviewed by ${alert.acknowledgedBy}` : ' · Waiting for nurse review'}
-                  </p>
-                </div>
-              </div>
-            ))
-          )}
-        </CardContent>
-      </Card>
-
-      {showSim && (
-        <SimulationControlPanel
-          defaultPatientId={OWN_PATIENT_ID}
-          lockPatient
-          runningMap={{ [OWN_PATIENT_ID]: simulation }}
-          onActionComplete={() => void loadOwnMonitoring()}
-        />
-      )}
-
-      <RoomDetailDialog
-        open={roomOpen}
-        onOpenChange={setRoomOpen}
-        patientName={profile.patientName}
-        patientCode={profile.patientCode}
-        departmentName={profile.departmentName}
-        room={profile.assignedRoom}
-      />
     </div>
   )
 }

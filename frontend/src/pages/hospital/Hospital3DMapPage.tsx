@@ -171,7 +171,7 @@ export function Hospital3DMapPage() {
   return (
     <div className="min-w-0 w-full max-w-full space-y-4 overflow-x-hidden">
       {/* Top Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+      <div className="cp-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"

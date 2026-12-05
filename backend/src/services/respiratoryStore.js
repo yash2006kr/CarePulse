@@ -22,7 +22,7 @@ function normalizeDoc(doc) {
   return obj
 }
 
-function buildInitialProfiles() {
+export function buildInitialProfiles() {
   return DEMO_PATIENTS.map((p) => {
     const room = DEMO_ROOMS.find((r) => r.id === p.roomId)
     const isPefConfigured = p.id === 'pat-1' || p.id === 'pat-2'
@@ -71,7 +71,7 @@ function buildInitialProfiles() {
   })
 }
 
-function buildInitialReadings() {
+export function buildInitialReadings() {
   const now = Date.now()
   const minsAgo = (m) => new Date(now - m * 60_000)
 
@@ -119,53 +119,8 @@ function buildInitialReadings() {
 }
 
 function buildInitialAlerts() {
-  const now = Date.now()
-  return [
-    {
-      patientId: 'pat-5',
-      patientCode: 'PT-2080',
-      patientName: 'Harishankar Gowda',
-      departmentName: 'Orthopedics & Mobility',
-      roomId: 'rm-105',
-      roomNumber: '105',
-      floor: 'Floor 1 · West Wing',
-      alertType: 'sensor_rule',
-      priority: 'high_priority',
-      triggeringReason: 'Simulated SpO₂ dropped below demo high-priority threshold',
-      triggerParameter: 'spo2',
-      recordedValue: '89 %',
-      configuredRule: 'Demo Rule: SpO₂ < 90%',
-      relatedReadingIds: [],
-      status: 'active',
-      acknowledgedAt: null,
-      acknowledgedBy: null,
-      responseNotes: [],
-      createdAt: new Date(now - 3 * 60_000),
-      updatedAt: new Date(now - 3 * 60_000),
-    },
-    {
-      patientId: 'pat-2',
-      patientCode: 'PT-2053',
-      patientName: 'Nandini Deshmukh',
-      departmentName: 'Pulmonology & Respiratory Care',
-      roomId: 'rm-208',
-      roomNumber: '208',
-      floor: 'Floor 2 · East Wing',
-      alertType: 'sensor_rule',
-      priority: 'attention',
-      triggeringReason: 'Simulated Respiratory Rate above demo attention threshold',
-      triggerParameter: 'respiratory_rate',
-      recordedValue: '23 breaths/min',
-      configuredRule: 'Demo Rule: Respiratory Rate > 22 breaths/min',
-      relatedReadingIds: [],
-      status: 'active',
-      acknowledgedAt: null,
-      acknowledgedBy: null,
-      responseNotes: [],
-      createdAt: new Date(now - 4 * 60_000),
-      updatedAt: new Date(now - 4 * 60_000),
-    },
-  ]
+  // No permanent active critical alerts are seeded by default (Rule: clean initial state).
+  return []
 }
 
 export async function seedRespiratoryData() {
@@ -350,6 +305,81 @@ export async function findActiveSensorAlert(patientId, triggerParameter, priorit
   )
 }
 
+export async function findActiveSensorEpisode(patientId) {
+  if (isDatabaseConnected()) {
+    const doc = await RespiratoryAlertModel.findOne({
+      patientId,
+      alertType: 'sensor_rule',
+      status: { $in: ['active', 'acknowledged'] },
+    })
+      .sort({ createdAt: -1 })
+      .lean()
+    return normalizeDoc(doc)
+  }
+  return (
+    memAlerts
+      .filter(
+        (a) =>
+          a.patientId === patientId &&
+          a.alertType === 'sensor_rule' &&
+          (a.status === 'active' || a.status === 'acknowledged'),
+      )
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0] || null
+  )
+}
+
+export async function resolveActiveSensorEpisodes(
+  patientId,
+  note = 'Vitals returned to normal baseline; automated episode closed.',
+) {
+  const now = new Date()
+  if (isDatabaseConnected()) {
+    const openDocs = await RespiratoryAlertModel.find({
+      patientId,
+      alertType: 'sensor_rule',
+      status: { $in: ['active', 'acknowledged'] },
+    }).lean()
+    if (!openDocs.length) return []
+
+    await RespiratoryAlertModel.updateMany(
+      { _id: { $in: openDocs.map((d) => d._id) } },
+      {
+        $set: { status: 'reviewed' },
+        $push: {
+          responseNotes: {
+            author: 'Monitoring System',
+            role: 'staff',
+            note,
+            createdAt: now,
+          },
+        },
+      },
+    )
+    const updatedDocs = await RespiratoryAlertModel.find({
+      _id: { $in: openDocs.map((d) => d._id) },
+    }).lean()
+    return updatedDocs.map(normalizeDoc)
+  }
+
+  const resolved = []
+  for (const a of memAlerts) {
+    if (
+      a.patientId === patientId &&
+      a.alertType === 'sensor_rule' &&
+      (a.status === 'active' || a.status === 'acknowledged')
+    ) {
+      a.status = 'reviewed'
+      a.updatedAt = now
+      a.responseNotes = [
+        ...(a.responseNotes || []),
+        { author: 'Monitoring System', role: 'staff', note, createdAt: now },
+      ]
+      resolved.push({ ...a })
+    }
+  }
+  return resolved
+}
+
 export async function createAlert(alertData) {
   if (isDatabaseConnected()) {
     const doc = await RespiratoryAlertModel.create(alertData)
@@ -379,7 +409,8 @@ export async function updateAlertById(alertId, update) {
     current.responseNotes = [...(current.responseNotes || []), update.$push.responseNotes]
   }
   if (update.$push?.relatedReadingIds) {
-    current.relatedReadingIds = [...(current.relatedReadingIds || []), update.$push.relatedReadingIds]
+    const incoming = update.$push.relatedReadingIds?.$each || [update.$push.relatedReadingIds]
+    current.relatedReadingIds = [...(current.relatedReadingIds || []), ...incoming]
   }
   current.updatedAt = new Date()
   memAlerts[idx] = current

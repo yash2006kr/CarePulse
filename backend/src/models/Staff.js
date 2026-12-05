@@ -16,7 +16,7 @@ const staffSchema = new mongoose.Schema(
     },
     isDemo: { type: Boolean, default: true },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'staff' },
 )
 
 export const StaffModel = mongoose.models.Staff || mongoose.model('Staff', staffSchema)

@@ -30,7 +30,7 @@ const cameraSourceSchema = new mongoose.Schema(
     lastUpdatedAt: { type: Date, default: null },
     lastError: { type: String, default: null },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'camerasources' },
 )
 
 export const CameraSourceModel =
@@ -67,7 +67,7 @@ const crowdZoneSchema = new mongoose.Schema(
       z: { type: Number, default: 0 },
     },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'crowdzones' },
 )
 
 export const CrowdZoneModel =
@@ -85,7 +85,7 @@ const crowdSnapshotSchema = new mongoose.Schema(
     sourceType: { type: String, default: 'simulated' },
     simulated: { type: Boolean, default: true },
   },
-  { timestamps: false },
+  { timestamps: true, collection: 'crowdsnapshots' },
 )
 
 crowdSnapshotSchema.index({ zoneId: 1, recordedAt: -1 })
@@ -137,7 +137,7 @@ const crowdAlertSchema = new mongoose.Schema(
     resolvedAt: { type: Date, default: null },
     responseNotes: { type: [crowdResponseNoteSchema], default: [] },
   },
-  { timestamps: true },
+  { timestamps: true, collection: 'crowdalerts' },
 )
 
 crowdAlertSchema.index({ status: 1, priority: 1, createdAt: -1 })
