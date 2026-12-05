@@ -48,10 +48,18 @@ class PersonDetector:
             pass
 
         # Fallback to OpenCV default HOG pedestrian detector (Apache-2.0, zero external weights)
-        hog = cv2.HOGDescriptor()
-        hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
-        self._hog = hog
-        self.backend = "opencv-hog-people-detector (Apache-2.0)"
+        hog_cls = getattr(cv2, "HOGDescriptor", None) or getattr(
+            getattr(cv2, "objdetect", None), "HOGDescriptor", None
+        )
+        default_people = getattr(cv2, "HOGDescriptor_getDefaultPeopleDetector", None)
+        if hog_cls is not None and default_people is not None:
+            hog = hog_cls()
+            hog.setSVMDetector(default_people())
+            self._hog = hog
+            self.backend = "opencv-hog-people-detector (Apache-2.0)"
+        else:
+            self._hog = None
+            self.backend = "opencv-motion-fallback (Apache-2.0)"
 
     def detect_people(self, frame_bgr: np.ndarray) -> list[tuple[int, int, int, int, float]]:
         """Detect only 'person' bounding boxes in BGR image: [(x1, y1, x2, y2, conf)]."""
@@ -87,6 +95,8 @@ class PersonDetector:
             return _nms_boxes(results)
 
         # HOG fallback
+        if self._hog is None:
+            return []
         rects, weights = self._hog.detectMultiScale(
             frame_bgr, winStride=(8, 8), padding=(8, 8), scale=1.05
         )
