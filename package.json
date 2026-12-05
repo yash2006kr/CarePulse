@@ -1,0 +1,13 @@
+{
+  "name": "carepulse-ecosystem",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CarePulse — AI-Powered Smart Hospital Ecosystem (Part 1 Foundation)",
+  "scripts": {
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "build": "npm --prefix frontend run build",
+    "lint": "npm --prefix frontend run lint",
+    "start:backend": "npm --prefix backend start"
+  }
+}
