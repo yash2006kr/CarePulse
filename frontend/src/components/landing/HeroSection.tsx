@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
-import { ArrowRight, Compass } from 'lucide-react'
+import { Capacitor } from '@capacitor/core'
+import { ArrowRight, Compass, Download } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { HospitalVisual } from './HospitalVisual'
@@ -35,6 +36,14 @@ export function HeroSection() {
                 Explore Platform
               </a>
             </Button>
+            {!Capacitor.isNativePlatform() && (
+              <Button asChild variant="outline" size="lg">
+                <a href="/CarePulse.apk" download="CarePulse.apk">
+                  <Download className="h-4 w-4 text-teal-700" />
+                  Download Android APK
+                </a>
+              </Button>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-4 border-t border-slate-200/80 pt-6">

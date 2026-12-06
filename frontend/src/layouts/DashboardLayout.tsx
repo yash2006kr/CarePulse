@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom'
 import { Sidebar } from '@/components/dashboard/Sidebar'
 import { Header } from '@/components/dashboard/Header'
 import { CarePulseAssistant } from '@/components/assistant/CarePulseAssistant'
+import { StaffAdminSosRinger } from '@/components/emergency/StaffAdminSosRinger'
 
 export function DashboardLayout() {
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -19,6 +20,7 @@ export function DashboardLayout() {
       </div>
 
       <CarePulseAssistant />
+      <StaffAdminSosRinger />
     </div>
   )
 }

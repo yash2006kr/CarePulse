@@ -50,7 +50,9 @@ jobs:
 
       - name: Sync Capacitor web assets into Android project
         working-directory: frontend
-        run: npx cap sync android
+        run: |
+          rm -f dist/CarePulse.apk
+          npx cap sync android
 
       - name: Grant execute permission to Gradle wrapper
         run: chmod +x frontend/android/gradlew

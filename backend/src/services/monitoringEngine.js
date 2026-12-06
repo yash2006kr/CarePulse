@@ -233,7 +233,7 @@ async function applyEpisodeEvaluation(
         relatedPatientId: patientId,
         relatedModule: 'respiratory',
         relatedAlertId: escalated.id,
-        targetRoles: ['patient', 'staff'],
+        targetRoles: ['patient', 'staff', 'admin'],
         isSimulated: true,
       })
       return { alert: escalated, alertCreated: false, alertUpdated: true }
@@ -284,7 +284,7 @@ async function applyEpisodeEvaluation(
     relatedPatientId: patientId,
     relatedModule: 'respiratory',
     relatedAlertId: created.id,
-    targetRoles: ['patient', 'staff'],
+    targetRoles: isCritical ? ['patient', 'staff', 'admin'] : ['patient', 'staff'],
     isSimulated: true,
   })
 
@@ -405,7 +405,7 @@ export async function submitPatientSymptom({
     relatedPatientId: patientId,
     relatedModule: 'respiratory',
     relatedAlertId: alert.id,
-    targetRoles: ['patient', 'staff'],
+    targetRoles: isSos || priority === 'high_priority' ? ['patient', 'staff', 'admin'] : ['patient', 'staff'],
     isSimulated: true,
   })
   return { report: savedReport, alert, monitoringStatus }
